@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { registerMcp } from './mcp.js';
+import { registerSync } from './sync.js';
 import { allowedRepositories, loadRepository, repositoryMap } from './github.js';
 import { analyze, emptyGraph, nameSchema, saveSchema, uuidSchema } from './model.js';
 
@@ -196,6 +197,7 @@ app.get(attachmentPath + '/:attachmentId', async (req, res) => {
   res.attachment(file.name);
   res.type('application/octet-stream').send(file.bytes);
 });
+const stopSync = registerSync(app, pool);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Rota inexistente' }));
 const frontend = fileURLToPath(new URL('../dist/', import.meta.url));
 app.use(express.static(frontend));
@@ -208,4 +210,4 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: 'Falha interna' });
 });
 const server = app.listen(Number(process.env.PORT || 3000), '0.0.0.0');
-process.once('SIGTERM', () => server.close(() => pool.end()));
+process.once('SIGTERM', () => { stopSync(); server.close(() => pool.end()); });

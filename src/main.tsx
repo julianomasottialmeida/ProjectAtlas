@@ -7,6 +7,8 @@ import { ApiError, api, categories, descendants, fields, relations, type Card, t
 import { download, exportGraph, selectGraph } from './export';
 import './style.css';
 
+type SyncState = {repository: string; interval_minutes: number; status: 'pending' | 'synced' | 'error' | 'conflict'; synced_revision: number | null};
+const syncLabels = {pending: 'Aguardando sincronização', synced: 'Sincronizado', error: 'Falha de acesso ao GitHub', conflict: 'Conflito no arquivo remoto'};
 type CardNode = Node<{card: Card; color: string; icon: string; children: number; resize: (id: string, width: number, height: number) => void}, 'atlas'>;
 function AtlasCard({data, selected}: NodeProps<CardNode>) {
   return <div className="atlas-card" style={{borderTopColor: data.color}}>
@@ -134,6 +136,10 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   const [status, setStatus] = useState('Salvo');
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(project.revision);
+  const [syncState, setSyncState] = useState<SyncState | null>(null);
+  const [syncTargets, setSyncTargets] = useState<string[]>([]);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const [repositories, setRepositories] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
@@ -190,6 +196,14 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     window.addEventListener('beforeunload', warn);
     return () => { mounted.current = false; clearTimeout(timer.current); window.removeEventListener('beforeunload', warn); };
   }, []);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api<{repositories: string[]; sync: SyncState | null}>('/projects/' + project.id + '/github/sync')
+      .then(value => { if (active) { setSyncState(value.sync); setSyncTargets(value.repositories); } });
+    void refresh().catch(() => {});
+    const interval = setInterval(() => { void refresh().catch(() => {}); }, 30000);
+    return () => { active = false; clearInterval(interval); };
+  }, [project.id]);
   function update(next: Graph) {
     latest.current = next;
     setGraph(next);
@@ -263,6 +277,25 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     try {setRepositories(await api<string[]>('/github/repositories'));}
     catch (e) {setError((e as Error).message);}
   }
+  async function configureSync(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const repository = syncState?.repository ?? data.get('sync-repo');
+    const intervalMinutes = Number(data.get('sync-interval'));
+    setSyncBusy(true); setSyncError('');
+    try {
+      setSyncState(await api<SyncState>('/projects/' + project.id + '/github/sync', 'PUT', {repository, intervalMinutes}));
+    } catch (e) {setSyncError((e as Error).message);}
+    finally {setSyncBusy(false);}
+  }
+  async function runSync() {
+    if (latest.current !== saved.current || saving.current) {setSyncError('Aguarde o salvamento antes de sincronizar.'); return;}
+    setSyncBusy(true); setSyncError('');
+    try {
+      setSyncState(await api<SyncState>('/projects/' + project.id + '/github/sync', 'POST', {}));
+    } catch (e) {setSyncError((e as Error).message);}
+    finally {setSyncBusy(false);}
+  }
   async function importRepository(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (latest.current !== saved.current || saving.current) {setError('Aguarde o salvamento antes de importar.'); return;}
@@ -321,7 +354,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       <div className="tool-group end">
         <button className="quiet save" onClick={() => void flush()} title="Salvar agora">{status === 'Salvo' ? <Check size={16}/> : <Cloud size={16}/>} {status}</button>
         <IconButton label="Analisar mapa" onClick={() => {setPanel('analysis'); setAnalysis(undefined); void api<typeof analysis>('/projects/' + project.id + '/analysis').then(setAnalysis).catch(e => setError(e.message));}}><CircleHelp size={18}/></IconButton>
-        <IconButton label="GitHub" onClick={() => void openGitHub()}><GitFork size={18}/></IconButton>
+        <IconButton label={syncState ? "GitHub · " + syncLabels[syncState.status] : "GitHub"} onClick={() => void openGitHub()}><GitFork size={18}/></IconButton>
         <IconButton label="Histórico de versões" onClick={() => void openHistory()}><History size={18}/></IconButton>
         <button className="quiet export" onClick={() => setPanel('export')}><ArrowDownToLine size={17}/> Exportar <ChevronDown size={14}/></button>
       </div>
@@ -405,11 +438,23 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       <div className="inline-actions">{[['json','JSON'],['md','Markdown'],['mmd','Mermaid'],['svg','SVG'],['png','PNG'],['pdf','PDF'],['zip','ZIP']].map(([value, label]) => <button key={value} className="quiet" onClick={() => void exportGraph(value, {...project, revision}, selectGraph(graph, card?.id ?? null, exportScope), fieldFilter, exportScope === 'project' ? {...graph, nodes: currentCards, edges: currentEdges} : undefined).catch(e => setError(e.message))}>{label}</button>)}</div>
       <p className="muted">A exportação visual do projeto mostra o mapa aberto. JSON, Markdown, Mermaid e ZIP incluem a hierarquia selecionada.</p>
     </Modal>}
-    {panel === 'github' && <Modal title="Importar estrutura do GitHub" close={() => {if (!importing) setPanel(null);}}>
+    {panel === 'github' && <Modal title="Integração com GitHub" close={() => {if (!importing) setPanel(null);}}>
       <p>Importa nomes e caminhos da árvore Git. Os quadrantes ficam marcados com a origem e o commit.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {repositories.length ? <form onSubmit={importRepository}><label>Repositório<select name="repository">{repositories.map(repo => <option key={repo}>{repo}</option>)}</select></label><button className="primary" disabled={importing}>{importing ? 'Importando…' : 'Importar para este mapa'}</button></form>
         : <p className="muted">Nenhum repositório autorizado nas configurações do servidor.</p>}
+      <h3>Sincronizar layout</h3>
+      <p className="muted">Envia identificadores, posições, hierarquia e conexões para docs/project-atlas/project.json. Os textos livres e anexos ficam no banco.</p>
+      {syncState && <p role="status">{syncLabels[syncState.status]}{syncState.synced_revision ? ` · Revisão ${syncState.synced_revision}` : ''}</p>}
+      {syncState?.status === 'conflict' && <p className="error">Preserve a cópia externa e restaure no GitHub a última versão gerada pelo Atlas para retomar a sincronização.</p>}
+      {syncError && <p className="error" role="alert">{syncError}</p>}
+      {syncTargets.length > 0 || syncState ? <form onSubmit={configureSync}>
+        <label>Destino<select name="sync-repo" required disabled={Boolean(syncState)} defaultValue={syncState?.repository ?? syncTargets[0]}>
+          {[...new Set([...syncTargets, ...(syncState ? [syncState.repository] : [])])].map(repo => <option key={repo}>{repo}</option>)}</select></label>
+        <label>Intervalo<select name="sync-interval" defaultValue={syncState?.interval_minutes ?? 0}>{[0, 5, 15, 30, 60, 360, 1440].map(value => <option key={value} value={value}>{value ? `${value} min` : 'Somente manual'}</option>)}</select></label>
+        <div className="inline-actions"><button className="primary" disabled={syncBusy}>Salvar configuração</button>
+        <button type="button" className="quiet" disabled={!syncState || syncBusy} onClick={() => void runSync()}>Sincronizar agora</button></div>
+      </form> : <p className="muted">O servidor ainda não autorizou destinos de escrita.</p>}
     </Modal>}
     {panel === 'history' && <Modal title="Histórico de versões" close={() => setPanel(null)}>{versions.map(version => <div className="version" key={version.revision}><span>Revisão {version.revision}<small>{new Date(version.created_at).toLocaleString('pt-BR')}</small></span><button className="quiet" onClick={() => void compare(version.revision)}>Comparar</button><button className="quiet" disabled={version.revision === revision} onClick={() => void restore(version.revision)}>Restaurar</button></div>)}</Modal>}
     {panel === 'analysis' && <Modal title="Análise do mapa salvo" close={() => setPanel(null)}>

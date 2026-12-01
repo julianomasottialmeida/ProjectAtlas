@@ -10,7 +10,7 @@ Espaço visual privado para modelar software. Organize projetos em mapas de quad
 - Busca no projeto, temas claro e escuro e navegação adaptada a telas pequenas.
 - Exportação JSON, Markdown, Mermaid, SVG, PNG, PDF e ZIP. Os formatos visuais mostram o mapa aberto ou o escopo visual escolhido.
 - Anexos protegidos de até 2 MiB e análise de dependências.
-- Importação de metadados da árvore de repositórios autorizados e MCP opcional de leitura, limitado a um projeto.
+- Importação de metadados da árvore Git, sincronização opcional do layout com repositórios autorizados e MCP de leitura limitado a um projeto.
 
 ## Desenvolvimento
 

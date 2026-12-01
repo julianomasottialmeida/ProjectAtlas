@@ -12,6 +12,8 @@ Use HTTPS privado e mantenha `COOKIE_SECURE=true`. A porta padrão 3020 escuta s
 
 Para importar árvores GitHub, configure a lista autorizada `ATLAS_GITHUB_REPOSITORIES` como nomes `dono/repositório` separados por vírgula. Para repositórios privados, use `ATLAS_GITHUB_READ_TOKEN` com acesso de metadados e conteúdo em leitura somente aos repositórios autorizados. O importador lê a árvore Git, sem baixar conteúdo. Deixe a lista vazia até autorizar os repositórios.
 
+Para sincronizar layout, inclua os destinos privados também em `ATLAS_GITHUB_SYNC_REPOSITORIES` e use `ATLAS_GITHUB_WRITE_TOKEN` com Contents em escrita somente nesses repositórios. Na aplicação, salve a configuração GitHub de cada projeto, escolha modo manual ou intervalo e verifique o estado da primeira execução. O destino é o arquivo `docs/project-atlas/project.json` no branch padrão. As regras de proteção de branch continuam valendo. Para um branch com PR obrigatório, use a exportação ZIP em uma alteração revisada. Se houver conflito, preserve a edição externa em uma branch ou cópia e restaure a versão anterior do arquivo antes de usar **Sincronizar agora**. Se o arquivo existia antes da primeira sincronização, mova-o por uma alteração revisada antes da primeira gravação.
+
 O MCP **do ProjectAtlas** é opcional e diferente do MCP de administração do Umbrel. Configure `ATLAS_MCP_PROJECT_ID` e um `ATLAS_MCP_TOKEN` aleatório de pelo menos 32 caracteres. Registre `https://<host-privado>/mcp` no cliente com o bearer token vindo de um secret. As ferramentas aceitam apenas leitura do projeto configurado.
 
 ## Verificar e atualizar

@@ -33,3 +33,13 @@ CREATE TABLE IF NOT EXISTS project_attachments (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS project_attachments_card ON project_attachments(project_id, card_id);
+CREATE TABLE IF NOT EXISTS project_github_sync (
+  project_id uuid PRIMARY KEY REFERENCES projects ON DELETE CASCADE,
+  repository text NOT NULL UNIQUE,
+  interval_minutes integer NOT NULL CHECK (interval_minutes >= 0),
+  remote_sha text,
+  synced_digest text,
+  status text NOT NULL DEFAULT 'pending',
+  synced_revision integer,
+  next_run timestamptz NOT NULL DEFAULT now()
+);

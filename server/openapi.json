@@ -345,6 +345,18 @@
                             },
                             "height": {
                               "type": "number"
+                            },
+                            "fieldOrder": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "hiddenFields": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -844,6 +856,120 @@
           },
           "404": {
             "description": "Recurso inexistente ou inacessível"
+          }
+        }
+      }
+    },
+    "/projects/{id}/github/sync": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Ler alvos e estado da sincronização",
+        "responses": {
+          "200": {
+            "description": "Estado da sincronização"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "403": {
+            "description": "Repositório sem autorização"
+          },
+          "404": {
+            "description": "Projeto inacessível"
+          },
+          "409": {
+            "description": "Destino ocupado ou sincronização em execução"
+          }
+        }
+      },
+      "put": {
+        "summary": "Configurar destino e intervalo",
+        "responses": {
+          "200": {
+            "description": "Estado da sincronização"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "403": {
+            "description": "Repositório sem autorização"
+          },
+          "404": {
+            "description": "Projeto inacessível"
+          },
+          "409": {
+            "description": "Destino ocupado ou sincronização em execução"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repository",
+                  "intervalMinutes"
+                ],
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  },
+                  "intervalMinutes": {
+                    "oneOf": [
+                      {
+                        "const": 0
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": 5,
+                        "maximum": 1440
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Sincronizar layout imediatamente",
+        "responses": {
+          "200": {
+            "description": "Estado da sincronização"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "403": {
+            "description": "Repositório sem autorização"
+          },
+          "404": {
+            "description": "Projeto inacessível"
+          },
+          "409": {
+            "description": "Destino ocupado ou sincronização em execução"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
           }
         }
       }
