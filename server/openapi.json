@@ -1,0 +1,852 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ProjectAtlas API",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "/api"
+    }
+  ],
+  "security": [
+    {
+      "session": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "atlas_session"
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Verificar a aplicação e o PostgreSQL",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/login": {
+      "post": {
+        "summary": "Emitir cookie de sessão",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "summary": "Consultar sessão atual",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/logout": {
+      "post": {
+        "summary": "Encerrar sessão",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "summary": "Listar projetos próprios",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      },
+      "post": {
+        "summary": "Criar projeto",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Consultar projeto e mapa",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      },
+      "put": {
+        "summary": "Salvar mapa com controle de revisão",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "graph": {
+                    "type": "object",
+                    "properties": {
+                      "nodes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "category": {
+                              "type": "string"
+                            },
+                            "parentId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "position": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number"
+                                },
+                                "y": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ]
+                            },
+                            "fields": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "user",
+                                "repository",
+                                "ai"
+                              ]
+                            },
+                            "width": {
+                              "type": "number"
+                            },
+                            "height": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "category",
+                            "parentId",
+                            "position",
+                            "fields"
+                          ]
+                        }
+                      },
+                      "edges": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "from": {
+                              "type": "string"
+                            },
+                            "to": {
+                              "type": "string"
+                            },
+                            "relation": {
+                              "type": "string"
+                            },
+                            "bidirectional": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "rules": {
+                              "type": "string"
+                            },
+                            "conditions": {
+                              "type": "string"
+                            },
+                            "notes": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "from",
+                            "to",
+                            "relation",
+                            "bidirectional",
+                            "description"
+                          ]
+                        }
+                      },
+                      "categories": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "color": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "color",
+                            "icon"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "nodes",
+                      "edges",
+                      "categories"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "graph"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}/analysis": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Analisar dependências e funcionalidades",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}/versions": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Listar revisões",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}/versions/{version}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "get": {
+        "summary": "Consultar uma revisão",
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}/versions/{version}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "post": {
+        "summary": "Restaurar como nova revisão",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operação concluída",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          },
+          "409": {
+            "description": "Conflito de revisão"
+          }
+        }
+      }
+    },
+    "/projects/{id}/cards/{cardId}/attachments": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Listar anexos do quadrante",
+        "responses": {
+          "200": {
+            "description": "Operação concluída"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          }
+        }
+      },
+      "post": {
+        "summary": "Enviar anexo de até 2 MiB",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                },
+                "required": [
+                  "name",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Operação concluída"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          }
+        }
+      }
+    },
+    "/projects/{id}/cards/{cardId}/attachments/{attachmentId}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "attachmentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Baixar anexo",
+        "responses": {
+          "200": {
+            "description": "Anexo",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anexo inexistente"
+          }
+        }
+      }
+    },
+    "/github/repositories": {
+      "get": {
+        "summary": "Listar repositórios autorizados",
+        "responses": {
+          "200": {
+            "description": "Operação concluída"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          }
+        }
+      }
+    },
+    "/projects/{id}/github/import": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Importar os caminhos da árvore Git",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "parentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "repository",
+                  "revision",
+                  "parentId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operação concluída"
+          },
+          "401": {
+            "description": "Sessão necessária"
+          },
+          "404": {
+            "description": "Recurso inexistente ou inacessível"
+          }
+        }
+      }
+    }
+  }
+}

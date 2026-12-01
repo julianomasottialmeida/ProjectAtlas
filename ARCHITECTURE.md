@@ -1,0 +1,9 @@
+# Arquitetura
+
+React e TypeScript compõem o editor sobre XYFlow. Vite gera o frontend estático, servido pelo mesmo processo Express da API em produção. PostgreSQL armazena usuários, sessões, projetos, versões e arquivos.
+
+Um quadrante é identificado por UUID, com posição relativa ao seu mapa, referência ao mapa pai, categoria, origem e campos textuais. Uma conexão registra os UUIDs de origem e destino, direção e semântica. Mapas internos projetam os filhos do quadrante. Conexões entre mapas são preservadas nos dados e no contexto estruturado. Só aparecem no canvas quando os dois nós estão no mapa aberto.
+
+A API restringe cada projeto ao proprietário. Senhas são derivadas com scrypt e sal aleatório. Sessões armazenam o hash do token emitido em cookie HttpOnly. Escritas usam a revisão esperada e registram o snapshot anterior como parte do histórico. Restauração cria uma revisão nova. Anexos usam downloads autenticados e são incluídos nos backups do banco. Ao excluir um quadrante, seus anexos ficam acessíveis novamente se ele voltar em uma restauração.
+
+A importação usa a API do GitHub para ler a árvore Git a partir de um commit fixo. Limita o volume importado, agrupa arquivos por diretório e registra a origem. Não lê conteúdo de arquivos. Os destinos são cadastrados pelo operador em `ATLAS_GITHUB_REPOSITORIES`. O MCP opcional usa credencial independente, concede somente leitura a um único UUID e aceita Streamable HTTP com respostas JSON.

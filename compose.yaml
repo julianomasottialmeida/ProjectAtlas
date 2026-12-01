@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atlas
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+    volumes:
+      - atlas-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atlas -d atlas"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  app:
+    image: ${ATLAS_IMAGE:?Configure ATLAS_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${ATLAS_BIND_ADDRESS:-127.0.0.1}:${ATLAS_PORT:-3020}:3000"
+    environment:
+      PGHOST: db
+      PGDATABASE: atlas
+      PGUSER: atlas
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+      ATLAS_ADMIN_EMAIL: ${ATLAS_ADMIN_EMAIL:?Configure ATLAS_ADMIN_EMAIL}
+      ATLAS_ADMIN_PASSWORD: ${ATLAS_ADMIN_PASSWORD:?Configure ATLAS_ADMIN_PASSWORD}
+      ATLAS_GITHUB_REPOSITORIES: ${ATLAS_GITHUB_REPOSITORIES:-}
+      ATLAS_GITHUB_READ_TOKEN: ${ATLAS_GITHUB_READ_TOKEN:-}
+      ATLAS_MCP_TOKEN: ${ATLAS_MCP_TOKEN:-}
+      ATLAS_MCP_PROJECT_ID: ${ATLAS_MCP_PROJECT_ID:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+volumes:
+  atlas-data:

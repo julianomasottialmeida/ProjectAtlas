@@ -1,0 +1,459 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Background, Controls, Handle, MarkerType, MiniMap, NodeResizer, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clipboard, Cloud, Copy, Folder, GitFork, History, Layers, LogOut, Menu, Moon, Plus, Redo2, Search, Sun, Trash2, Undo2, X } from 'lucide-react';
+import '@xyflow/react/dist/style.css';
+import { ApiError, api, categories, descendants, fields, relations, type Card, type Graph, type Link, type Project, type Version } from './model';
+import { download, exportGraph, selectGraph } from './export';
+import './style.css';
+
+type CardNode = Node<{card: Card; color: string; icon: string; children: number; resize: (id: string, width: number, height: number) => void}, 'atlas'>;
+function AtlasCard({data, selected}: NodeProps<CardNode>) {
+  return <div className="atlas-card" style={{borderTopColor: data.color}}>
+    <NodeResizer isVisible={selected} minWidth={140} minHeight={80} onResizeEnd={(_, size) => data.resize(data.card.id, size.width, size.height)}/>
+    <Handle type="target" position={Position.Left}/>
+    <div className="card-type" style={{color: data.color}}>{data.icon} {data.card.category}</div>
+    <strong>{data.card.title}</strong>
+    <small>{data.children ? data.children + ' quadrantes internos' : data.card.fields.Status || data.card.fields.Descrição || 'Sem descrição'}</small>
+    <Handle type="source" position={Position.Right}/>
+  </div>;
+}
+const nodeTypes = { atlas: AtlasCard };
+const colors = ['#6954db', '#377bc8', '#1a8770', '#a3529e', '#a56a1e'];
+function IconButton({label, children, onClick, disabled}: {label: string; children: ReactNode; onClick: () => void; disabled?: boolean}) {
+  return <button className="icon-button" aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+function Brand() {
+  return <div className="brand"><span><Layers size={19}/></span>ProjectAtlas</div>;
+}
+function Login({onLogin}: {onLogin: (email: string) => void}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError('');
+    try { onLogin((await api<{email: string}>('/login', 'POST', data)).email); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <main className="login"><form onSubmit={submit}><Brand/><h1>Entre no seu espaço</h1>
+    <label>E-mail<input name="email" type="email" required autoComplete="username"/></label>
+    <label>Senha<input name="password" type="password" required autoComplete="current-password"/></label>
+    {error && <p className="error" role="alert">{error}</p>}
+    <button className="primary" disabled={busy}>{busy ? 'Entrando…' : 'Entrar'}</button>
+  </form></main>;
+}
+function App() {
+  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<{email: string}>('/me').then(user => setEmail(user.email)).catch(e => {
+      if (!(e instanceof ApiError && e.status === 401)) setError(e.message);
+      setEmail(null);
+    });
+  }, []);
+  if (email === undefined) return <div className="login"><Brand/></div>;
+  if (!email) return <>{error && <p className="error global-error">{error}</p>}<Login onLogin={setEmail}/></>;
+  return <Workspace email={email} onLogout={() => setEmail(null)}/>;
+}
+function Workspace({email, onLogout}: {email: string; onLogout: () => void}) {
+  const [projects, setProjects] = useState<Pick<Project, 'id' | 'name' | 'revision'>[]>([]);
+  const [project, setProject] = useState<Project | null>(null);
+  const [error, setError] = useState('');
+  const [dark, setDark] = useState(false);
+  const [sidebar, setSidebar] = useState(false);
+  const [create, setCreate] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const dirty = useRef(false);
+  useEffect(() => {
+    api<Project[]>('/projects').then(list => {
+      setProjects(list);
+      return list[0] ? api<Project>('/projects/' + list[0].id).then(setProject) : undefined;
+    }).catch(e => setError(e.message));
+  }, []);
+  async function switchProject(id: string) {
+    if (id === project?.id || busy) return;
+    if (dirty.current && !window.confirm('Há alterações pendentes. Trocar de projeto mesmo assim?')) return;
+    setBusy(true);
+    try { setProject(await api<Project>('/projects/' + id)); dirty.current = false; setSidebar(false); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function addProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (dirty.current && !window.confirm('Há alterações pendentes. Criar outro projeto mesmo assim?')) return;
+    const name = new FormData(event.currentTarget).get('name');
+    setBusy(true);
+    try {
+      const next = await api<Project>('/projects', 'POST', {name});
+      setProjects(list => [next, ...list]);
+      setProject(next); dirty.current = false; setCreate(false); setSidebar(false);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function logout() {
+    if (dirty.current && !window.confirm('Há alterações pendentes. Sair mesmo assim?')) return;
+    try { await api('/logout', 'POST', {}); onLogout(); }
+    catch (e) { setError((e as Error).message); }
+  }
+  return <div className={'app' + (dark ? ' dark' : '')}>
+    <aside className={'sidebar' + (sidebar ? ' open' : '')}>
+      <Brand/>
+      <div className="workspace-label">Espaço de trabalho</div>
+      <div className="section-title">Projetos <IconButton label="Novo projeto" onClick={() => setCreate(true)}><Plus size={16}/></IconButton></div>
+      <nav>{projects.map(item => <button key={item.id} className={project?.id === item.id ? 'project active' : 'project'} onClick={() => void switchProject(item.id)}><Folder size={16}/><span>{item.name}</span><ChevronRight size={14}/></button>)}</nav>
+      <div className="account"><span className="avatar">{email.slice(0, 2).toUpperCase()}</span><span title={email}>{email}</span><IconButton label="Sair" onClick={() => void logout()}><LogOut size={16}/></IconButton></div>
+    </aside>
+    <div className="main">
+      <header className="top"><div className="breadcrumb"><IconButton label="Projetos" onClick={() => setSidebar(!sidebar)}><Menu size={18}/></IconButton><span>Projetos</span><ChevronRight size={15}/><strong>{project?.name || 'Espaço de trabalho'}</strong></div>
+      <IconButton label={dark ? 'Tema claro' : 'Tema escuro'} onClick={() => setDark(!dark)}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</IconButton></header>
+      {error && <div className="banner error" role="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
+      {project ? <ReactFlowProvider key={project.id}><Board project={project} dark={dark} onDirty={value => { dirty.current = value; }}/></ReactFlowProvider> :
+        <div className="empty"><span className="empty-icon"><Layers size={29}/></span><h1>Seu espaço de projetos</h1><p>Crie um projeto para organizar quadrantes, conexões e documentação.</p><button className="primary" onClick={() => setCreate(true)}><Plus size={17}/> Criar projeto</button></div>}
+    </div>
+    {create && <Modal title="Novo projeto" close={() => setCreate(false)}><form onSubmit={addProject}><label>Nome do projeto<input name="name" autoFocus required maxLength={160}/></label><button disabled={busy} className="primary">Criar projeto</button></form></Modal>}
+  </div>;
+}
+function Modal({title, close, children}: {title: string; close: () => void; children: ReactNode}) {
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [close]);
+  return <div className="modal-overlay" onClick={close}><section className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}><div className="panel-title"><h2>{title}</h2><IconButton label="Fechar" onClick={close}><X size={18}/></IconButton></div>{children}</section></div>;
+}
+function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDirty: (dirty: boolean) => void}) {
+  const [graph, setGraph] = useState(project.graph);
+  const [container, setContainer] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [panel, setPanel] = useState<'export' | 'history' | 'analysis' | 'categories' | 'github' | null>(null);
+  const [status, setStatus] = useState('Salvo');
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(project.revision);
+  const [repositories, setRepositories] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [analysis, setAnalysis] = useState<{disconnected: string[]; incomplete: string[]; cycles: string[][]}>();
+  const [drag, setDrag] = useState<Record<string, {x: number; y: number}>>({});
+  const [organizeFields, setOrganizeFields] = useState(false);
+  const [exportScope, setExportScope] = useState('project');
+  const [fieldFilter, setFieldFilter] = useState('');
+  const undo = useRef<Graph[]>([]);
+  const redo = useRef<Graph[]>([]);
+  const clipboard = useRef<Card | null>(null);
+  const saved = useRef(project.graph);
+  const latest = useRef(project.graph);
+  const currentRevision = useRef(project.revision);
+  const saving = useRef(false);
+  const mounted = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const dragStart = useRef<Graph | null>(null);
+  const flow = useReactFlow<CardNode>();
+  const card = graph.nodes.find(node => node.id === selected);
+  const availableFields = [...new Set([...fields, ...Object.keys(card?.fields ?? {})])].filter(name => name !== 'Descrição');
+  const orderedFields = [...new Set([...(card?.fieldOrder ?? []).filter(name => availableFields.includes(name)), ...availableFields])];
+  const edge = graph.edges.find(link => link.id === selectedEdge);
+  const parent = graph.nodes.find(node => node.id === container);
+
+  const flush = useCallback(async function flush() {
+    if (!mounted.current || saving.current || latest.current === saved.current) return;
+    const snapshot = latest.current;
+    saving.current = true;
+    setStatus('Salvando…');
+    let success = false;
+    try {
+      const response = await api<{revision: number}>('/projects/' + project.id, 'PUT', {graph: snapshot, revision: currentRevision.current});
+      saved.current = snapshot;
+      currentRevision.current = response.revision;
+      success = true;
+      if (mounted.current) {
+        setRevision(response.revision);
+        setError('');
+        setStatus('Salvo');
+        onDirty(latest.current !== saved.current);
+      }
+    } catch (e) {
+      if (mounted.current) { setStatus('Pendente'); setError((e as Error).message); }
+    } finally {
+      saving.current = false;
+      if (success && mounted.current && latest.current !== saved.current) void flush();
+    }
+  }, [project.id, onDirty]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const warn = (event: BeforeUnloadEvent) => { if (latest.current !== saved.current) event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => { mounted.current = false; clearTimeout(timer.current); window.removeEventListener('beforeunload', warn); };
+  }, []);
+  function update(next: Graph) {
+    latest.current = next;
+    setGraph(next);
+    onDirty(next !== saved.current);
+    setStatus('Alterações pendentes');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 650);
+  }
+  function change(next: Graph, keepUndo = true) {
+    if (keepUndo) { undo.current = [...undo.current.slice(-79), latest.current]; redo.current = []; }
+    update(next);
+  }
+  function patchCard(id: string, patch: Partial<Card>, record = true) {
+    change({...latest.current, nodes: latest.current.nodes.map(node => node.id === id ? {...node, ...patch} : node)}, record);
+  }
+  function patchEdge(id: string, patch: Partial<Link>, record = true) {
+    change({...latest.current, edges: latest.current.edges.map(link => link.id === id ? {...link, ...patch} : link)}, record);
+  }
+  function select(id: string | null) { setSelected(id); setSelectedEdge(null); }
+  function navigate(id: string | null) { setContainer(id); select(null); setSearch(''); void flow.setViewport({x: 0, y: 0, zoom: 1}); }
+  function newCard(copy?: Card) {
+    const center = document.querySelector('.board-area')?.getBoundingClientRect();
+    const position = center ? flow.screenToFlowPosition({x: center.left + center.width / 2 - 110, y: center.top + center.height / 2 - 48}) : {x: 30, y: 30};
+    const next: Card = {...(copy || {title: 'Novo quadrante', category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: crypto.randomUUID(), parentId: container, position};
+    if (copy) next.title = (copy.title + ' (cópia)').slice(0, 160);
+    if (latest.current.nodes.some(n => n.parentId === container && Math.abs(n.position.x - position.x) < 20 && Math.abs(n.position.y - position.y) < 20)) {
+      const offset = (latest.current.nodes.filter(n => n.parentId === container).length % 13) * 22;
+      next.position = {x: position.x + offset, y: position.y + offset};
+    }
+    change({...latest.current, nodes: [...latest.current.nodes, next]});
+    select(next.id);
+  }
+  function remove() {
+    if (card && window.confirm('Excluir o quadrante e todos os mapas internos?')) {
+      const removed = descendants(graph, card.id);
+      change({...graph, nodes: graph.nodes.filter(n => !removed.has(n.id)), edges: graph.edges.filter(e => !removed.has(e.from) && !removed.has(e.to))});
+      select(null);
+    } else if (edge) {
+      change({...graph, edges: graph.edges.filter(e => e.id !== edge.id)}); select(null);
+    }
+  }
+  function back() {
+    const previous = undo.current.pop();
+    if (!previous) return;
+    redo.current.push(latest.current); update(previous);
+  }
+  function forward() {
+    const next = redo.current.pop();
+    if (!next) return;
+    undo.current.push(latest.current); update(next);
+  }
+  function rememberEdit() {
+    undo.current = [...undo.current.slice(-79), latest.current];
+    redo.current = [];
+  }
+  const currentCards = graph.nodes.filter(n => n.parentId === container);
+  const shown = new Set(currentCards.map(n => n.id));
+  const currentEdges = graph.edges.filter(e => shown.has(e.from) && shown.has(e.to));
+  const nodes: CardNode[] = currentCards.map(n => {
+    const category = graph.categories.find(c => c.name === n.category);
+    return {
+      id: n.id, type: 'atlas', position: drag[n.id] || n.position, width: n.width ?? 220, height: n.height ?? 95,
+      selected: n.id === selected, draggable: true,
+      data: {card: n, icon: category?.icon ?? '◆', color: category?.color ?? colors[Math.max(0, categories.indexOf(n.category)) % colors.length], children: graph.nodes.filter(child => child.parentId === n.id).length,
+        resize: (id, width, height) => patchCard(id, {width: Math.round(width), height: Math.round(height)})}
+    };
+  });
+  const matches = search.trim() ? graph.nodes.filter(n => [n.title, n.category, ...Object.values(n.fields)].some(value => value.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))).slice(0, 30) : [];
+  async function openGitHub() {
+    setPanel('github');
+    try {setRepositories(await api<string[]>('/github/repositories'));}
+    catch (e) {setError((e as Error).message);}
+  }
+  async function importRepository(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (latest.current !== saved.current || saving.current) {setError('Aguarde o salvamento antes de importar.'); return;}
+    const repository = new FormData(event.currentTarget).get('repository');
+    setImporting(true);
+    try {
+      await api('/projects/' + project.id + '/github/import', 'POST', {repository, revision: currentRevision.current, parentId: container});
+      const next = await api<Project>('/projects/' + project.id);
+      currentRevision.current = next.revision; latest.current = next.graph; saved.current = next.graph;
+      setGraph(next.graph); setRevision(next.revision); setPanel(null);
+      undo.current = []; redo.current = [];
+    } catch (e) {setError((e as Error).message);}
+    finally {setImporting(false);}
+  }
+  async function openHistory() {
+    setPanel('history');
+    try { setVersions(await api<Version[]>('/projects/' + project.id + '/versions')); }
+    catch (e) { setError((e as Error).message); }
+  }
+  async function restore(version: number) {
+    if (latest.current !== saved.current || saving.current) { setError('Aguarde o salvamento antes de restaurar uma versão.'); return; }
+    if (!window.confirm('Restaurar essa versão como uma nova revisão do projeto?')) return;
+    try {
+      const base = '/projects/' + project.id + '/versions/' + version;
+      const snapshot = await api<{graph: Graph}>(base);
+      const response = await api<{revision: number}>(base + '/restore', 'POST', {revision: currentRevision.current});
+      currentRevision.current = response.revision; latest.current = snapshot.graph; saved.current = snapshot.graph;
+      setGraph(snapshot.graph); setRevision(response.revision); setStatus('Salvo'); navigate(null); setPanel(null);
+      undo.current = []; redo.current = [];
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function compare(version: number) {
+    try {
+      const snapshot = await api<{graph: Graph}>('/projects/' + project.id + '/versions/' + version);
+      const diff = <T extends {id: string}>(before: T[], after: T[]) => {
+        const old = new Map(before.map(item => [item.id, item]));
+        const current = new Map(after.map(item => [item.id, item]));
+        return { added: after.filter(item => !old.has(item.id)), removed: before.filter(item => !current.has(item.id)),
+          changed: after.flatMap(item => old.has(item.id) && JSON.stringify(old.get(item.id)) !== JSON.stringify(item) ? [{before: old.get(item.id), after: item}] : []) };
+      };
+      download('alteracoes-project-atlas.json', JSON.stringify({
+        from: version, to: revision, nodes: diff(snapshot.graph.nodes, graph.nodes), edges: diff(snapshot.graph.edges, graph.edges),
+        categories: {before: snapshot.graph.categories, after: graph.categories}
+      }, null, 2), 'application/json');
+    } catch (e) { setError((e as Error).message); }
+  }
+  return <div className="editor">
+    <div className="tool-row">
+      <div className="tool-group"><button className="primary" onClick={() => newCard()}><Plus size={17}/> Quadrante</button>
+      <IconButton label="Desfazer" onClick={back} disabled={!undo.current.length}><Undo2 size={17}/></IconButton>
+      <IconButton label="Refazer" onClick={forward} disabled={!redo.current.length}><Redo2 size={17}/></IconButton>
+      <IconButton label="Copiar quadrante" onClick={() => {clipboard.current = card || null;}} disabled={!card}><Copy size={16}/></IconButton>
+      <IconButton label="Colar quadrante" onClick={() => {if (clipboard.current) newCard(clipboard.current);}}><Clipboard size={16}/></IconButton></div>
+      <div className="search"><Search size={16}/><input aria-label="Buscar no projeto" placeholder="Buscar no projeto" value={search} onChange={event => setSearch(event.target.value)}/>
+      {search.trim() && <div className="search-results">{matches.length ? matches.map(n => <button key={n.id} onClick={() => {navigate(n.parentId); select(n.id); void flow.setCenter(n.position.x + 110, n.position.y + 45, {zoom: 1});}}>{n.title}<small>{n.category}</small></button>) : <p>Nenhum quadrante encontrado</p>}</div>}</div>
+      <div className="tool-group end">
+        <button className="quiet save" onClick={() => void flush()} title="Salvar agora">{status === 'Salvo' ? <Check size={16}/> : <Cloud size={16}/>} {status}</button>
+        <IconButton label="Analisar mapa" onClick={() => {setPanel('analysis'); setAnalysis(undefined); void api<typeof analysis>('/projects/' + project.id + '/analysis').then(setAnalysis).catch(e => setError(e.message));}}><CircleHelp size={18}/></IconButton>
+        <IconButton label="GitHub" onClick={() => void openGitHub()}><GitFork size={18}/></IconButton>
+        <IconButton label="Histórico de versões" onClick={() => void openHistory()}><History size={18}/></IconButton>
+        <button className="quiet export" onClick={() => setPanel('export')}><ArrowDownToLine size={17}/> Exportar <ChevronDown size={14}/></button>
+      </div>
+    </div>
+    {error && <div className="banner error" role="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
+    <div className="board-layout">
+      <div className="board-area">
+        <div className="map-path">{parent ? <button onClick={() => navigate(parent.parentId)}><ArrowLeft size={15}/> {parent.title}</button> : <span><Layers size={15}/> Mapa principal</span>}</div>
+        <ReactFlow nodes={nodes} edges={currentEdges.map(e => ({id: e.id, source: e.from, target: e.to, label: e.relation, selected: selectedEdge === e.id,
+          markerEnd: {type: MarkerType.ArrowClosed}, markerStart: e.bidirectional ? {type: MarkerType.ArrowClosed} : undefined}))}
+          nodeTypes={nodeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null} minZoom={0.09} maxZoom={3} fitView
+          onNodesChange={changes => {
+            setDrag(current => {
+              const next = {...current};
+              for (const item of changes) {
+                if (item.type === 'position' && item.position && item.dragging) next[item.id] = item.position;
+                if (item.type === 'position' && !item.dragging) delete next[item.id];
+              }
+              return next;
+            });
+          }}
+          onNodeDragStart={() => {dragStart.current = latest.current;}}
+          onNodeDragStop={(_, node) => { if (dragStart.current) patchCard(node.id, {position: node.position}); dragStart.current = null; setDrag({}); }}
+          onNodeClick={(_, node) => select(node.id)} onNodeDoubleClick={(_, node) => navigate(node.id)}
+          onEdgeClick={(_, item) => {setSelectedEdge(item.id); setSelected(null);}} onPaneClick={() => select(null)}
+          onConnect={connection => {
+            const id = crypto.randomUUID();
+            change({...graph, edges: [...graph.edges, {id, from: connection.source, to: connection.target, relation: 'Depende de', bidirectional: false, description: '', conditions: '', rules: '', notes: ''}]});
+            setSelected(null); setSelectedEdge(id);
+          }}>
+          <Background gap={22} size={1.2}/><Controls showInteractive={false}/><MiniMap pannable zoomable nodeColor={node => String(node.data.color)}/>
+        </ReactFlow>
+        {!currentCards.length && <div className="canvas-empty"><span className="empty-icon"><Layers size={27}/></span><h2>Este mapa está vazio</h2><p>Adicione um quadrante e conecte suas ideias.</p><button className="primary" onClick={() => newCard()}><Plus size={16}/> Adicionar quadrante</button></div>}
+      </div>
+      <aside className={'inspector' + (card || edge ? ' has-selection' : '')}>
+        <div className="panel-title"><h2>{edge ? 'Conexão' : 'Propriedades'}</h2>{(card || edge) && <IconButton label="Fechar propriedades" onClick={() => select(null)}><X size={17}/></IconButton>}</div>
+        {card ? <div key={card.id} className="properties">
+          <label>Nome<input value={card.title} maxLength={160} onFocus={rememberEdit} onChange={e => patchCard(card.id, {title: e.target.value}, false)}/></label>
+          <label>Categoria<select value={card.category} onChange={e => patchCard(card.id, {category: e.target.value})}>{[...new Set([...categories, ...graph.categories.map(c => c.name), card.category])].map(category => <option key={category}>{category}</option>)}</select></label>
+          <button className="quiet" onClick={() => setPanel('categories')}>Categorias personalizadas</button>
+          <label>Identificador<input readOnly value={card.id}/></label>
+          <label>Origem<select value={card.source} onChange={e => patchCard(card.id, {source: e.target.value as Card['source']})}><option value="user">Usuário</option><option value="repository">Repositório</option><option value="ai">Sugestão de IA</option></select></label>
+          <label>Mapa pai<select value={card.parentId ?? ''} onChange={e => { const parentId = e.target.value || null; patchCard(card.id, {parentId}); navigate(parentId); select(card.id); }}>
+            <option value="">Mapa principal</option>{graph.nodes.filter(n => !descendants(graph, card.id).has(n.id)).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
+          </select></label>
+          <button className="quiet" onClick={() => navigate(card.id)}>Abrir mapa interno <ArrowRight size={15}/></button>
+          <label>Descrição<textarea value={card.fields.Descrição || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, Descrição: e.target.value}}, false)}/></label>
+          <details open><summary>Campos do quadrante</summary>
+          <button className="quiet organize" aria-pressed={organizeFields} onClick={() => setOrganizeFields(!organizeFields)}>{organizeFields ? 'Concluir organização' : 'Organizar campos'}</button>
+          {orderedFields.map((name, index) => {
+            const hidden = card.hiddenFields?.includes(name) ?? false;
+            const move = (delta: number) => {
+              const fieldOrder = [...orderedFields];
+              [fieldOrder[index], fieldOrder[index + delta]] = [fieldOrder[index + delta], fieldOrder[index]];
+              patchCard(card.id, {fieldOrder});
+            };
+            if (organizeFields) return <div className="field-order" key={name}><span>{name}</span>
+              <IconButton label={'Subir ' + name} disabled={index === 0} onClick={() => move(-1)}>↑</IconButton>
+              <IconButton label={'Descer ' + name} disabled={index === orderedFields.length - 1} onClick={() => move(1)}>↓</IconButton>
+              <button className="quiet" onClick={() => patchCard(card.id, {hiddenFields: hidden ? card.hiddenFields?.filter(entry => entry !== name) : [...(card.hiddenFields ?? []), name]})}>{hidden ? 'Mostrar' : 'Ocultar'}</button>
+            </div>;
+            if (hidden) return null;
+            return <details className="field" key={name}><summary>{name}</summary><textarea aria-label={name} maxLength={20000} value={card.fields[name] || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, [name]: e.target.value}}, false)}/>
+            {!fields.includes(name) && <button className="quiet" onClick={() => {const next = {...card.fields}; delete next[name]; patchCard(card.id, {fields: next, fieldOrder: card.fieldOrder?.filter(entry => entry !== name), hiddenFields: card.hiddenFields?.filter(entry => entry !== name)});}}>Remover campo</button>}</details>;
+          })}</details>
+          <form className="inline-form" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; const name = String(new FormData(form).get('field')).trim(); if (name && !fields.includes(name) && !Object.hasOwn(card.fields, name)) patchCard(card.id, {fields: {...card.fields, [name]: ''}}); form.reset();}}><input name="field" aria-label="Nome do campo personalizado" placeholder="Novo campo" maxLength={160} required/><button className="quiet" aria-label="Adicionar campo"><Plus size={16}/></button></form>
+          <Attachments key={card.id} project={project.id} card={card.id} pending={status !== 'Salvo'}/>
+          <div className="inline-actions"><button className="quiet" onClick={() => newCard(card)}><Copy size={15}/> Duplicar</button><button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir</button></div>
+        </div> : edge ? <div key={edge.id} className="properties">
+          <label>Relação<select value={edge.relation} onChange={e => patchEdge(edge.id, {relation: e.target.value})}>{relations.map(rel => <option key={rel}>{rel}</option>)}</select></label>
+          <label className="checkbox"><input type="checkbox" checked={edge.bidirectional} onChange={e => patchEdge(edge.id, {bidirectional: e.target.checked})}/> Bidirecional</label>
+          {([['description','Descrição'],['conditions','Condições'],['rules','Regras'],['notes','Observações']] as const).map(([key,label]) => <label key={key}>{label}<textarea maxLength={20000} value={edge[key]} onFocus={rememberEdit} onChange={e => patchEdge(edge.id, {[key]: e.target.value}, false)}/></label>)}
+          <button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir conexão</button></div> :
+          <div className="inspector-empty"><span className="empty-icon"><Layers size={21}/></span><p>Selecione um quadrante ou uma conexão para editar.</p><button className="quiet" onClick={() => setPanel('categories')}>Gerenciar categorias</button></div>}
+      </aside>
+    </div>
+    <footer className="status-bar"><span>{graph.nodes.length} quadrantes · {graph.edges.length} conexões</span><span>Revisão {revision}</span></footer>
+    {panel === 'export' && <Modal title="Exportar contexto para IA" close={() => setPanel(null)}>
+      <label>Escopo<select value={exportScope} onChange={e => setExportScope(e.target.value)}><option value="project">Projeto completo</option><option value="module" disabled={!card}>Quadrante e mapas internos</option><option value="card" disabled={!card}>Quadrante selecionado</option><option value="dependencies" disabled={!card}>Dependências do quadrante</option></select></label>
+      <label>Campos no Markdown<select value={fieldFilter} onChange={e => setFieldFilter(e.target.value)}><option value="">Todos</option>{['Regras de negócio', 'Problemas identificados', 'Melhorias desejadas', 'Funcionamento esperado'].map(name => <option key={name}>{name}</option>)}</select></label>
+      <div className="inline-actions">{[['json','JSON'],['md','Markdown'],['mmd','Mermaid'],['svg','SVG'],['png','PNG'],['pdf','PDF'],['zip','ZIP']].map(([value, label]) => <button key={value} className="quiet" onClick={() => void exportGraph(value, {...project, revision}, selectGraph(graph, card?.id ?? null, exportScope), fieldFilter, exportScope === 'project' ? {...graph, nodes: currentCards, edges: currentEdges} : undefined).catch(e => setError(e.message))}>{label}</button>)}</div>
+      <p className="muted">A exportação visual do projeto mostra o mapa aberto. JSON, Markdown, Mermaid e ZIP incluem a hierarquia selecionada.</p>
+    </Modal>}
+    {panel === 'github' && <Modal title="Importar estrutura do GitHub" close={() => {if (!importing) setPanel(null);}}>
+      <p>Importa nomes e caminhos da árvore Git. Os quadrantes ficam marcados com a origem e o commit.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {repositories.length ? <form onSubmit={importRepository}><label>Repositório<select name="repository">{repositories.map(repo => <option key={repo}>{repo}</option>)}</select></label><button className="primary" disabled={importing}>{importing ? 'Importando…' : 'Importar para este mapa'}</button></form>
+        : <p className="muted">Nenhum repositório autorizado nas configurações do servidor.</p>}
+    </Modal>}
+    {panel === 'history' && <Modal title="Histórico de versões" close={() => setPanel(null)}>{versions.map(version => <div className="version" key={version.revision}><span>Revisão {version.revision}<small>{new Date(version.created_at).toLocaleString('pt-BR')}</small></span><button className="quiet" onClick={() => void compare(version.revision)}>Comparar</button><button className="quiet" disabled={version.revision === revision} onClick={() => void restore(version.revision)}>Restaurar</button></div>)}</Modal>}
+    {panel === 'analysis' && <Modal title="Análise do mapa salvo" close={() => setPanel(null)}>
+      {!analysis ? <p>Carregando…</p> : <><h3>Quadrantes desconectados</h3><p>{analysis.disconnected.map(id => graph.nodes.find(n => n.id === id)?.title || id).join(', ') || 'Nenhum'}</p><h3>Funcionalidades sem critérios de aceitação</h3><p>{analysis.incomplete.map(id => graph.nodes.find(n => n.id === id)?.title || id).join(', ') || 'Nenhuma'}</p><h3>Dependências circulares</h3>{analysis.cycles.length ? <ul>{analysis.cycles.map((cycle, index) => <li key={index}>{cycle.map(id => graph.nodes.find(n => n.id === id)?.title || id).join(' → ')}</li>)}</ul> : <p>Nenhuma</p>}</>}
+    </Modal>}
+    {panel === 'categories' && <Modal title="Categorias personalizadas" close={() => setPanel(null)}>
+      {graph.categories.map(category => <div className="version" key={category.name}><span style={{color: category.color}}>{category.icon} {category.name}</span>{!graph.nodes.some(n => n.category === category.name) && <IconButton label={'Remover ' + category.name} onClick={() => change({...graph, categories: graph.categories.filter(c => c.name !== category.name)})}><Trash2 size={16}/></IconButton>}</div>)}
+      <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); const name = String(data.get('name')).trim(); if (!name || [...categories, ...graph.categories.map(c => c.name)].includes(name)) return; change({...graph, categories: [...graph.categories, {name, color: String(data.get('color')), icon: String(data.get('icon'))}]}); form.reset(); }}>
+        <label>Nome<input name="name" required maxLength={160}/></label><label>Ícone<input name="icon" maxLength={12} placeholder="◆"/></label><label>Cor<input type="color" name="color" defaultValue="#6954db"/></label><button className="primary">Adicionar categoria</button>
+      </form>
+    </Modal>}
+  </div>;
+}
+function Attachments({project, card, pending}: {project: string; card: string; pending: boolean}) {
+  type FileEntry = {id: string; name: string; size: number};
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const path = '/projects/' + project + '/cards/' + card + '/attachments';
+  useEffect(() => {
+    if (pending) return;
+    let current = true;
+    api<FileEntry[]>(path).then(list => {if (current) setFiles(list);}).catch(e => {if (current) setError(e.message);});
+    return () => { current = false; };
+  }, [path, pending]);
+  async function upload(file: File) {
+    if (file.size > 2 * 1024 * 1024 || !file.size) { setError('Selecione um arquivo de até 2 MiB.'); return; }
+    setBusy(true); setError('');
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const entry = await api<FileEntry>(path, 'POST', {name: file.name, data});
+      setFiles(list => [...list, entry]);
+    } catch (e) {setError((e as Error).message || 'Não foi possível ler o anexo.');}
+    finally {setBusy(false);}
+  }
+  return <details><summary>Arquivos anexados ({files.length})</summary>
+    <ul>{files.map(file => <li key={file.id}><a href={'/api' + path + '/' + file.id}>{file.name}</a> · {Math.ceil(file.size / 1024)} KiB</li>)}</ul>
+    <label>Selecionar arquivo<input type="file" disabled={busy || pending} onChange={e => {const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file);}}/></label>
+    {error && <p className="error" role="alert">{error}</p>}
+  </details>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);
