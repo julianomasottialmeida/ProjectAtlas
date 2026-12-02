@@ -45,12 +45,19 @@ export function download(name: string, data: string | Uint8Array, type: string) 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function svgMap(graph: Graph, name: string) {
-  const cards = graph.nodes.filter(n => !n.parentId || !graph.nodes.some(p => p.id === n.parentId));
+  const ids = new Set(graph.nodes.map(node => node.id));
+  const cards = graph.nodes.filter(n => !n.parentId || !ids.has(n.parentId));
   const visible = new Map(cards.map(card => [card.id, card]));
-  const minX = Math.min(0, ...cards.map(n => n.position.x)) - 40;
-  const minY = Math.min(0, ...cards.map(n => n.position.y)) - 48;
-  const width = Math.max(600, ...cards.map(n => n.position.x + (n.width ?? 220))) - minX + 30;
-  const height = Math.max(330, ...cards.map(n => n.position.y + (n.height ?? 95))) - minY + 30;
+  let left = 0, top = 0, right = 600, bottom = 330;
+  for (const card of cards) {
+    const {x, y} = card.position;
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x + (card.width ?? 220));
+    bottom = Math.max(bottom, y + (card.height ?? 95));
+  }
+  const minX = left - 40, minY = top - 48;
+  const width = right - minX + 30, height = bottom - minY + 30;
   const text = (str: string) => str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   const links = graph.edges.flatMap(edge => {
     const from = visible.get(edge.from), to = visible.get(edge.to);
@@ -67,13 +74,13 @@ function svgMap(graph: Graph, name: string) {
 }
 export async function exportGraph(format: string, project: Project, graph: Graph, filter?: string, visibleGraph = graph) {
   const name = 'project-atlas';
-  const json = JSON.stringify({...project, graph}, null, 2);
-  const md = markdown(project, graph, filter);
-  const diagram = mermaid(graph);
-  if (format === 'json') return download(name + '.json', json, 'application/json');
-  if (format === 'md') return download(name + '.md', md, 'text/markdown');
-  if (format === 'mmd') return download(name + '.mmd', diagram, 'text/plain');
+  if (format === 'json') return download(name + '.json', JSON.stringify({...project, graph}, null, 2), 'application/json');
+  if (format === 'md') return download(name + '.md', markdown(project, graph, filter), 'text/markdown');
+  if (format === 'mmd') return download(name + '.mmd', mermaid(graph), 'text/plain');
   if (format === 'zip') {
+    const json = JSON.stringify({...project, graph}, null, 2);
+    const md = markdown(project, graph, filter);
+    const diagram = mermaid(graph);
     const prefix = 'docs/project-atlas/';
     const sections: [string, string][] = [
       ['workflows.md', 'Funcionamento esperado'], ['requirements.md', 'Requisitos'],

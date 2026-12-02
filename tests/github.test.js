@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadRepository, repositoryMap } from '../server/github.js';
+import { loadRepository, repositoryChanges, repositoryMap } from '../server/github.js';
 
 test('importa árvore fixa, filtra dados e indica a proveniência', async t => {
   const sha = 'a'.repeat(40);
@@ -26,8 +26,20 @@ test('importa árvore fixa, filtra dados e indica a proveniência', async t => {
   assert.ok(paths[1].endsWith('/commits/release%2Fstable'));
   assert.ok(paths[2].endsWith('/git/trees/' + tree + '?recursive=1'));
   const nodes = repositoryMap(repo, result, null);
-  assert.equal(nodes.length, 3);
+  assert.equal(nodes.length, 2);
   assert.ok(nodes.every(node => node.source === 'repository'));
   assert.equal(nodes[1].parentId, nodes[0].id);
   assert.equal(nodes[1].fields.Commit, sha);
+  assert.equal(nodes[0].fields['Arquivos relacionados'], 'README.md');
+});
+
+test('reúne subpastas e detecta mudanças pelo hash de cada arquivo', () => {
+  const before = {sha: 'a', files: new Map([['README.md', '1'], ['src/old.js', '2']])};
+  const after = {sha: 'b', files: new Map([['README.md', '3'], ['src/nested/new.js', '4']])};
+  assert.deepEqual(repositoryChanges(before, after), {
+    before: 'a', after: 'b', added: ['src/nested/new.js'], modified: ['README.md'], removed: ['src/old.js']
+  });
+  const nodes = repositoryMap('owner/project', {sha: 'b', branch: 'main', paths: [...after.files.keys()]}, null);
+  assert.equal(nodes[2].parentId, nodes[1].id);
+  assert.equal(nodes[2].fields['Arquivos relacionados'], 'src/nested/new.js');
 });

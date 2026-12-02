@@ -1,27 +1,41 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Background, Controls, Handle, MarkerType, MiniMap, NodeResizer, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clipboard, Cloud, Copy, Folder, GitFork, History, Layers, LogOut, Menu, Moon, Plus, Redo2, Search, Sun, Trash2, Undo2, X } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import { ApiError, api, categories, createId, descendants, fields, relations, type Card, type Graph, type Link, type Project, type Version } from './model';
 import { download, exportGraph, selectGraph } from './export';
+import { clearDraft, findDraft, writeDraft, type Draft } from './drafts';
 import './style.css';
 
 type SyncState = {repository: string; interval_minutes: number; status: 'pending' | 'synced' | 'error' | 'conflict'; synced_revision: number | null};
+type RepositoryChanges = {before: string; after: string; added: string[]; modified: string[]; removed: string[]};
 const syncLabels = {pending: 'Aguardando sincronização', synced: 'Sincronizado', error: 'Falha de acesso ao GitHub', conflict: 'Conflito no arquivo remoto'};
-type CardNode = Node<{card: Card; color: string; icon: string; children: number; resize: (id: string, width: number, height: number) => void}, 'atlas'>;
-function AtlasCard({data, selected}: NodeProps<CardNode>) {
+type CardNode = Node<{card: Card; color: string; icon: string; children: number; diff?: 'added' | 'changed'; resize: (id: string, width: number, height: number, x: number, y: number) => void}, 'atlas'>;
+const AtlasCard = memo(function AtlasCard({data, selected}: NodeProps<CardNode>) {
   return <div className="atlas-card" style={{borderTopColor: data.color}}>
-    <NodeResizer isVisible={selected} minWidth={140} minHeight={80} onResizeEnd={(_, size) => data.resize(data.card.id, size.width, size.height)}/>
+    <NodeResizer isVisible={selected} minWidth={140} minHeight={80} maxWidth={10000} maxHeight={10000} onResizeEnd={(_, size) => data.resize(data.card.id, size.width, size.height, size.x, size.y)}/>
     <Handle type="target" position={Position.Left}/>
-    <div className="card-type" style={{color: data.color}}>{data.icon} {data.card.category}</div>
-    <strong>{data.card.title}</strong>
+    <div className="card-type" style={{color: data.color}}>{data.icon} {data.card.category}{data.diff && <span className={'diff-label ' + data.diff}>{data.diff === 'added' ? 'Novo' : 'Alterado'}</span>}</div>
+    <strong title={data.card.title}>{data.card.title}</strong>
     <small>{data.children ? data.children + ' quadrantes internos' : data.card.fields.Status || data.card.fields.Descrição || 'Sem descrição'}</small>
     <Handle type="source" position={Position.Right}/>
   </div>;
-}
+});
 const nodeTypes = { atlas: AtlasCard };
 const colors = ['#6954db', '#377bc8', '#1a8770', '#a3529e', '#a56a1e'];
+function diffItems<T extends {id: string}>(before: T[], after: T[]) {
+  const old = new Map(before.map(item => [item.id, item]));
+  const added: T[] = [];
+  const changed: {before: T; after: T}[] = [];
+  for (const item of after) {
+    const prior = old.get(item.id);
+    if (!prior) added.push(item);
+    else if (JSON.stringify(prior) !== JSON.stringify(item)) changed.push({before: prior, after: item});
+    old.delete(item.id);
+  }
+  return {added, changed, removed: [...old.values()]};
+}
 function IconButton({label, children, onClick, disabled}: {label: string; children: ReactNode; onClick: () => void; disabled?: boolean}) {
   return <button className="icon-button" aria-label={label} title={label} onClick={onClick} disabled={disabled}>{children}</button>;
 }
@@ -69,6 +83,7 @@ function Workspace({email, onLogout}: {email: string; onLogout?: () => void}) {
   const [create, setCreate] = useState(false);
   const [busy, setBusy] = useState(false);
   const dirty = useRef(false);
+  const markDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   useEffect(() => {
     api<Project[]>('/projects').then(list => {
       setProjects(list);
@@ -109,13 +124,13 @@ function Workspace({email, onLogout}: {email: string; onLogout?: () => void}) {
       <div className="account"><span className="avatar">{email.slice(0, 2).toUpperCase()}</span><span title={email}>{email}</span>{onLogout && <IconButton label="Sair" onClick={() => void logout()}><LogOut size={16}/></IconButton>}</div>
     </aside>
     <div className="main">
-      <header className="top"><div className="breadcrumb"><IconButton label="Projetos" onClick={() => setSidebar(!sidebar)}><Menu size={18}/></IconButton><span>Projetos</span><ChevronRight size={15}/><strong>{project?.name || 'Espaço de trabalho'}</strong></div>
+      <header className="workspace-header"><div className="breadcrumb"><IconButton label="Projetos" onClick={() => setSidebar(!sidebar)}><Menu size={18}/></IconButton><span>Projetos</span><ChevronRight size={15}/><strong>{project?.name || 'Espaço de trabalho'}</strong></div>
       <IconButton label={dark ? 'Tema claro' : 'Tema escuro'} onClick={() => setDark(!dark)}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</IconButton></header>
       {error && <div className="banner error" role="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
-      {project ? <ReactFlowProvider key={project.id}><Board project={project} dark={dark} onDirty={value => { dirty.current = value; }}/></ReactFlowProvider> :
+      {project ? <ReactFlowProvider key={project.id}><Board project={project} dark={dark} onDirty={markDirty}/></ReactFlowProvider> :
         <div className="empty"><span className="empty-icon"><Layers size={29}/></span><h1>Seu espaço de projetos</h1><p>Crie um projeto para organizar quadrantes, conexões e documentação.</p><button className="primary" onClick={() => setCreate(true)}><Plus size={17}/> Criar projeto</button></div>}
     </div>
-    {create && <Modal title="Novo projeto" close={() => setCreate(false)}><form onSubmit={addProject}><label>Nome do projeto<input name="name" autoFocus required maxLength={160}/></label><button disabled={busy} className="primary">Criar projeto</button></form></Modal>}
+    {create && <Modal title="Novo projeto" close={() => setCreate(false)}><form onSubmit={addProject}><label>Nome do projeto<input name="name" autoFocus required/></label><button disabled={busy} className="primary">Criar projeto</button></form></Modal>}
   </div>;
 }
 function Modal({title, close, children}: {title: string; close: () => void; children: ReactNode}) {
@@ -142,10 +157,17 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   const [syncError, setSyncError] = useState('');
   const [repositories, setRepositories] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
+  const [repositoryDiff, setRepositoryDiff] = useState<RepositoryChanges>();
+  const [comparingRepository, setComparingRepository] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
   const [analysis, setAnalysis] = useState<{disconnected: string[]; incomplete: string[]; cycles: string[][]}>();
   const [measurements, setMeasurements] = useState<Record<string, {width: number; height: number}>>({});
+  const [groupSelection, setGroupSelection] = useState<Set<string>>(() => new Set());
   const [drag, setDrag] = useState<Record<string, {x: number; y: number}>>({});
+  const [showMiniMap, setShowMiniMap] = useState(false);
+  const [snap, setSnap] = useState(false);
+  const [recovery, setRecovery] = useState<Draft>();
+  const [reference, setReference] = useState<{revision: number; graph: Graph}>();
   const [organizeFields, setOrganizeFields] = useState(false);
   const [exportScope, setExportScope] = useState('project');
   const [fieldFilter, setFieldFilter] = useState('');
@@ -159,16 +181,23 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   const mounted = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dragStart = useRef<Graph | null>(null);
+  const [draftId] = useState(createId);
+  const draftQueue = useRef(Promise.resolve());
+  const recoveredId = useRef<string | undefined>(undefined);
   const flow = useReactFlow<CardNode>();
   const card = graph.nodes.find(node => node.id === selected);
   const availableFields = [...new Set([...fields, ...Object.keys(card?.fields ?? {})])].filter(name => name !== 'Descrição');
   const orderedFields = [...new Set([...(card?.fieldOrder ?? []).filter(name => availableFields.includes(name)), ...availableFields])];
   const edge = graph.edges.find(link => link.id === selectedEdge);
   const parent = graph.nodes.find(node => node.id === container);
+  const ineligibleParents = useMemo(() => card ? descendants(graph, card.id) : new Set<string>(), [graph.nodes, card?.id]);
 
   const flush = useCallback(async function flush() {
     if (!mounted.current || saving.current || latest.current === saved.current) return;
     const snapshot = latest.current;
+    const base = currentRevision.current;
+    draftQueue.current = draftQueue.current.then(() =>
+      writeDraft({id: draftId, projectId: project.id, revision: base, graph: snapshot, updatedAt: Date.now()})).catch(() => {});
     saving.current = true;
     setStatus('Salvando…');
     let success = false;
@@ -176,6 +205,12 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       const response = await api<{revision: number}>('/projects/' + project.id, 'PUT', {graph: snapshot, revision: currentRevision.current});
       saved.current = snapshot;
       currentRevision.current = response.revision;
+      const previousDraft = recoveredId.current;
+      recoveredId.current = undefined;
+      draftQueue.current = draftQueue.current.then(async () => {
+        await clearDraft(draftId);
+        if (previousDraft) await clearDraft(previousDraft);
+      }).catch(() => {});
       success = true;
       if (mounted.current) {
         setRevision(response.revision);
@@ -189,14 +224,16 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       saving.current = false;
       if (success && mounted.current && latest.current !== saved.current) void flush();
     }
-  }, [project.id, onDirty]);
+  }, [project.id, onDirty, draftId]);
 
   useEffect(() => {
     mounted.current = true;
+    let current = true;
+    void findDraft(project.id).then(draft => { if (current) setRecovery(draft); }).catch(() => {});
     const warn = (event: BeforeUnloadEvent) => { if (latest.current !== saved.current) event.preventDefault(); };
     window.addEventListener('beforeunload', warn);
-    return () => { mounted.current = false; clearTimeout(timer.current); window.removeEventListener('beforeunload', warn); };
-  }, []);
+    return () => { current = false; mounted.current = false; clearTimeout(timer.current); window.removeEventListener('beforeunload', warn); };
+  }, [project.id]);
   useEffect(() => {
     let active = true;
     const refresh = () => api<{repositories: string[]; sync: SyncState | null}>('/projects/' + project.id + '/github/sync')
@@ -205,31 +242,42 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     const interval = setInterval(() => { void refresh().catch(() => {}); }, 30000);
     return () => { active = false; clearInterval(interval); };
   }, [project.id]);
-  function update(next: Graph) {
+  const update = useCallback((next: Graph) => {
     latest.current = next;
     setGraph(next);
     onDirty(next !== saved.current);
     setStatus('Alterações pendentes');
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 650);
-  }
-  function change(next: Graph, keepUndo = true) {
-    if (keepUndo) { undo.current = [...undo.current.slice(-79), latest.current]; redo.current = []; }
+  }, [flush, onDirty]);
+  const rememberEdit = useCallback(() => {
+    const size = latest.current.nodes.length + latest.current.edges.length;
+    const keep = Math.max(1, Math.min(80, Math.floor(150000 / Math.max(1, size))));
+    const start = Math.max(0, undo.current.length - keep + 1);
+    undo.current = [...undo.current.slice(start), latest.current];
+    redo.current = [];
+  }, []);
+  const change = useCallback((next: Graph, keepUndo = true) => {
+    if (keepUndo) rememberEdit();
     update(next);
-  }
-  function patchCard(id: string, patch: Partial<Card>, record = true) {
+  }, [rememberEdit, update]);
+  const patchCard = useCallback((id: string, patch: Partial<Card>, record = true) => {
     change({...latest.current, nodes: latest.current.nodes.map(node => node.id === id ? {...node, ...patch} : node)}, record);
-  }
+  }, [change]);
+  const resizeCard = useCallback((id: string, width: number, height: number, x: number, y: number) => {
+    patchCard(id, {width: Math.round(width), height: Math.round(height), position: {x, y}});
+    setDrag({});
+  }, [patchCard]);
   function patchEdge(id: string, patch: Partial<Link>, record = true) {
     change({...latest.current, edges: latest.current.edges.map(link => link.id === id ? {...link, ...patch} : link)}, record);
   }
   function select(id: string | null) { setSelected(id); setSelectedEdge(null); }
-  function navigate(id: string | null) { setContainer(id); select(null); setSearch(''); void flow.setViewport({x: 0, y: 0, zoom: 1}); }
+  function navigate(id: string | null) { setContainer(id); select(null); setGroupSelection(new Set()); setSearch(''); void flow.setViewport({x: 0, y: 0, zoom: 1}); }
   function newCard(copy?: Card) {
     const center = document.querySelector('.board-area')?.getBoundingClientRect();
     const position = center ? flow.screenToFlowPosition({x: center.left + center.width / 2 - 110, y: center.top + center.height / 2 - 48}) : {x: 30, y: 30};
     const next: Card = {...(copy || {title: 'Novo quadrante', category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: createId(), parentId: container, position};
-    if (copy) next.title = (copy.title + ' (cópia)').slice(0, 160);
+    if (copy) next.title = copy.title + ' (cópia)';
     if (latest.current.nodes.some(n => n.parentId === container && Math.abs(n.position.x - position.x) < 20 && Math.abs(n.position.y - position.y) < 20)) {
       const offset = (latest.current.nodes.filter(n => n.parentId === container).length % 13) * 22;
       next.position = {x: position.x + offset, y: position.y + offset};
@@ -256,27 +304,85 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     if (!next) return;
     undo.current.push(latest.current); update(next);
   }
-  function rememberEdit() {
-    undo.current = [...undo.current.slice(-79), latest.current];
-    redo.current = [];
+  function finishDrag(moved: CardNode[]) {
+    const positions = new Map(moved.map(item => [item.id, item.position]));
+    const current = latest.current;
+    let movedCount = 0;
+    const nodes = current.nodes.map(item => {
+      const position = positions.get(item.id);
+      if (!position || (item.position.x === position.x && item.position.y === position.y)) return item;
+      movedCount++;
+      return {...item, position};
+    });
+    if (movedCount) change({...current, nodes});
+    setDrag({});
   }
-  const currentCards = graph.nodes.filter(n => n.parentId === container);
-  const shown = new Set(currentCards.map(n => n.id));
-  const currentEdges = graph.edges.filter(e => shown.has(e.from) && shown.has(e.to));
-  const nodes: CardNode[] = currentCards.map(n => {
-    const category = graph.categories.find(c => c.name === n.category);
+  const currentCards = useMemo(() => graph.nodes.filter(n => n.parentId === container), [graph.nodes, container]);
+  const currentEdges = useMemo(() => {
+    const shown = new Set(currentCards.map(n => n.id));
+    return graph.edges.filter(e => shown.has(e.from) && shown.has(e.to));
+  }, [graph.edges, currentCards]);
+  const childCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of graph.nodes) {
+      if (node.parentId) counts.set(node.parentId, (counts.get(node.parentId) ?? 0) + 1);
+    }
+    return counts;
+  }, [graph.nodes]);
+  const differences = useMemo(() => reference ? {
+    nodes: diffItems(reference.graph.nodes, graph.nodes),
+    edges: diffItems(reference.graph.edges, graph.edges)
+  } : undefined, [reference, graph]);
+  const diffNodes = useMemo(() => new Map([
+    ...(differences?.nodes.added.map(node => [node.id, 'added'] as const) ?? []),
+    ...(differences?.nodes.changed.map(({after}) => [after.id, 'changed'] as const) ?? [])
+  ]), [differences]);
+  const diffEdges = useMemo(() => new Set([
+    ...(differences?.edges.added.map(link => link.id) ?? []),
+    ...(differences?.edges.changed.map(({after}) => after.id) ?? [])
+  ]), [differences]);
+  const nodeData = useMemo(() => {
+    const byCategory = new Map(graph.categories.map(category => [category.name, category]));
+    return currentCards.map(n => {
+      const category = byCategory.get(n.category);
+      return {card: n, icon: category?.icon ?? '◆', color: category?.color ?? colors[Math.max(0, categories.indexOf(n.category)) % colors.length],
+        children: childCounts.get(n.id) ?? 0, diff: diffNodes.get(n.id), resize: resizeCard};
+    });
+  }, [currentCards, graph.categories, childCounts, diffNodes, resizeCard]);
+  const nodes: CardNode[] = useMemo(() => nodeData.map(data => {
+    const n = data.card;
     return {
       id: n.id, type: 'atlas', position: drag[n.id] || n.position, width: n.width ?? 220, height: n.height ?? 95,
-      selected: n.id === selected, draggable: true, measured: measurements[n.id],
-      data: {card: n, icon: category?.icon ?? '◆', color: category?.color ?? colors[Math.max(0, categories.indexOf(n.category)) % colors.length], children: graph.nodes.filter(child => child.parentId === n.id).length,
-        resize: (id, width, height) => patchCard(id, {width: Math.round(width), height: Math.round(height)})}
+      selected: groupSelection.has(n.id) || n.id === selected, draggable: true, measured: measurements[n.id], data
     };
-  });
-  const matches = search.trim() ? graph.nodes.filter(n => [n.title, n.category, ...Object.values(n.fields)].some(value => value.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))).slice(0, 30) : [];
+  }), [nodeData, drag, selected, groupSelection, measurements]);
+  const flowEdges = useMemo(() => currentEdges.map(e => ({id: e.id, source: e.from, target: e.to, label: e.relation, selected: selectedEdge === e.id,
+    className: diffEdges.has(e.id) ? 'diff-edge' : undefined,
+    markerEnd: {type: MarkerType.ArrowClosed}, markerStart: e.bidirectional ? {type: MarkerType.ArrowClosed} : undefined})), [currentEdges, selectedEdge, diffEdges]);
+  const query = useDeferredValue(search.trim().toLocaleLowerCase());
+  const matches = useMemo(() => {
+    const results: Card[] = [];
+    if (!query) return results;
+    for (const node of graph.nodes) {
+      if ([node.title, node.category, ...Object.values(node.fields)].some(value => value.toLocaleLowerCase().includes(query))) results.push(node);
+      if (results.length === 30) break;
+    }
+    return results;
+  }, [graph.nodes, query]);
   async function openGitHub() {
+    setRepositoryDiff(undefined);
     setPanel('github');
     try {setRepositories(await api<string[]>('/github/repositories'));}
     catch (e) {setError((e as Error).message);}
+  }
+  async function compareRepository() {
+    if (!card) return;
+    setRepositoryDiff(undefined);
+    setSyncError('');
+    setComparingRepository(true);
+    try { setRepositoryDiff(await api<RepositoryChanges>('/projects/' + project.id + '/github/changes?card=' + card.id)); }
+    catch (e) { setSyncError((e as Error).message); }
+    finally { setComparingRepository(false); }
   }
   async function configureSync(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -331,19 +437,22 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   async function compare(version: number) {
     try {
       const snapshot = await api<{graph: Graph}>('/projects/' + project.id + '/versions/' + version);
-      const diff = <T extends {id: string}>(before: T[], after: T[]) => {
-        const old = new Map(before.map(item => [item.id, item]));
-        const current = new Map(after.map(item => [item.id, item]));
-        return { added: after.filter(item => !old.has(item.id)), removed: before.filter(item => !current.has(item.id)),
-          changed: after.flatMap(item => old.has(item.id) && JSON.stringify(old.get(item.id)) !== JSON.stringify(item) ? [{before: old.get(item.id), after: item}] : []) };
-      };
-      download('alteracoes-project-atlas.json', JSON.stringify({
-        from: version, to: revision, nodes: diff(snapshot.graph.nodes, graph.nodes), edges: diff(snapshot.graph.edges, graph.edges),
-        categories: {before: snapshot.graph.categories, after: graph.categories}
-      }, null, 2), 'application/json');
+      setReference({revision: version, graph: snapshot.graph});
+      setPanel(null);
     } catch (e) { setError((e as Error).message); }
   }
-  return <div className="editor">
+  return <div className="editor" onKeyDown={event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey ||
+        (event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable=true]'))) return;
+    if (event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) forward();
+      else back();
+    } else if (event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      forward();
+    }
+  }}>
     <div className="tool-row">
       <div className="tool-group"><button className="primary" onClick={() => newCard()}><Plus size={17}/> Quadrante</button>
       <IconButton label="Desfazer" onClick={back} disabled={!undo.current.length}><Undo2 size={17}/></IconButton>
@@ -353,6 +462,8 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       <div className="search"><Search size={16}/><input aria-label="Buscar no projeto" placeholder="Buscar no projeto" value={search} onChange={event => setSearch(event.target.value)}/>
       {search.trim() && <div className="search-results">{matches.length ? matches.map(n => <button key={n.id} onClick={() => {navigate(n.parentId); select(n.id); void flow.setCenter(n.position.x + 110, n.position.y + 45, {zoom: 1});}}>{n.title}<small>{n.category}</small></button>) : <p>Nenhum quadrante encontrado</p>}</div>}</div>
       <div className="tool-group end">
+        <button className="quiet" aria-pressed={snap} onClick={() => setSnap(!snap)}>Alinhar à grade</button>
+        <button className="quiet" aria-pressed={showMiniMap} onClick={() => setShowMiniMap(!showMiniMap)}>Minimapa</button>
         <button className="quiet save" onClick={() => void flush()} title="Salvar agora">{status === 'Salvo' ? <Check size={16}/> : <Cloud size={16}/>} {status}</button>
         <IconButton label="Analisar mapa" onClick={() => {setPanel('analysis'); setAnalysis(undefined); void api<typeof analysis>('/projects/' + project.id + '/analysis').then(setAnalysis).catch(e => setError(e.message));}}><CircleHelp size={18}/></IconButton>
         <IconButton label={syncState ? "GitHub · " + syncLabels[syncState.status] : "GitHub"} onClick={() => void openGitHub()}><GitFork size={18}/></IconButton>
@@ -360,17 +471,49 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
         <button className="quiet export" onClick={() => setPanel('export')}><ArrowDownToLine size={17}/> Exportar <ChevronDown size={14}/></button>
       </div>
     </div>
-    {error && <div className="banner error" role="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
+    {recovery && <div className="banner" role="status"><span>Rascunho neste navegador · revisão {recovery.revision}</span><div className="inline-actions">
+      <button className="quiet" onClick={() => download('rascunho-project-atlas.json', JSON.stringify(recovery, null, 2), 'application/json')}>Baixar rascunho</button>
+      <button className="quiet" disabled={recovery.revision !== revision || graph !== saved.current} onClick={() => {
+        recoveredId.current = recovery.id;
+        change(recovery.graph);
+        setRecovery(undefined);
+      }}>Recuperar</button>
+      <IconButton label="Fechar aviso do rascunho" onClick={() => setRecovery(undefined)}><X size={16}/></IconButton>
+    </div></div>}
+    {reference && differences && <div className="banner comparison"><div>
+      <strong>Comparação com a revisão {reference.revision}</strong>
+      <div>{differences.nodes.added.length} novos · {differences.nodes.changed.length} alterados · {differences.nodes.removed.length} removidos · {diffEdges.size + differences.edges.removed.length} conexões afetadas</div>
+      {differences.nodes.removed.length > 0 && <details><summary>Quadrantes removidos</summary><ul>{differences.nodes.removed.slice(0, 100).map(node => <li key={node.id}>{node.title}</li>)}</ul></details>}
+    </div><div className="inline-actions">
+      <button className="quiet" onClick={() => download('alteracoes-project-atlas.json', JSON.stringify({
+        from: reference.revision, to: revision, ...differences, categories: {before: reference.graph.categories, after: graph.categories}
+      }, null, 2), 'application/json')}>Baixar diferenças</button>
+      <IconButton label="Sair da comparação" onClick={() => setReference(undefined)}><X size={16}/></IconButton>
+    </div></div>}
+    {error && <div className="banner error" role="alert">{error}<div className="inline-actions">
+      {graph !== saved.current && <button className="quiet" onClick={() => download('rascunho-project-atlas.json', JSON.stringify({projectId: project.id, revision, graph}, null, 2), 'application/json')}>Baixar rascunho</button>}
+      <IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div></div>}
     <div className="board-layout">
       <div className="board-area">
         <div className="map-path">{parent ? <button onClick={() => navigate(parent.parentId)}><ArrowLeft size={15}/> {parent.title}</button> : <span><Layers size={15}/> Mapa principal</span>}</div>
-        <ReactFlow nodes={nodes} edges={currentEdges.map(e => ({id: e.id, source: e.from, target: e.to, label: e.relation, selected: selectedEdge === e.id,
-          markerEnd: {type: MarkerType.ArrowClosed}, markerStart: e.bidirectional ? {type: MarkerType.ArrowClosed} : undefined}))}
+        <ReactFlow nodes={nodes} edges={flowEdges}
           nodeTypes={nodeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null} minZoom={0.09} maxZoom={3} fitView
+          onlyRenderVisibleElements snapToGrid={snap} snapGrid={[22, 22]}
           onNodesChange={changes => {
+            const entries = [...changes];
+            if (entries.some(item => item.type === 'select')) {
+              setGroupSelection(current => {
+                const next = new Set(current);
+                for (const item of entries) if (item.type === 'select') {
+                  if (item.selected) next.add(item.id);
+                  else next.delete(item.id);
+                }
+                return next;
+              });
+            }
             setMeasurements(current => {
               let next = current;
-              for (const item of changes) {
+              for (const item of entries) {
                 if (item.type !== 'dimensions' || !item.dimensions) continue;
                 const {width, height} = item.dimensions;
                 if (next[item.id]?.width === width && next[item.id]?.height === height) continue;
@@ -379,10 +522,10 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
               }
               return next;
             });
-            if (![...changes].some(item => item.type === 'position')) return;
+            if (!entries.some(item => item.type === 'position')) return;
             setDrag(current => {
               const next = {...current};
-              for (const item of changes) {
+              for (const item of entries) {
                 if (item.type === 'position' && item.position && item.dragging) next[item.id] = item.position;
                 if (item.type === 'position' && !item.dragging) delete next[item.id];
               }
@@ -390,28 +533,46 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
             });
           }}
           onNodeDragStart={() => {dragStart.current = latest.current;}}
-          onNodeDragStop={(_, node) => { if (dragStart.current) patchCard(node.id, {position: node.position}); dragStart.current = null; setDrag({}); }}
-          onNodeClick={(_, node) => select(node.id)} onNodeDoubleClick={(_, node) => navigate(node.id)}
-          onEdgeClick={(_, item) => {setSelectedEdge(item.id); setSelected(null);}} onPaneClick={() => select(null)}
+          onNodeDragStop={(_, node, moved) => {
+            if (dragStart.current) finishDrag(moved.length ? moved : [node]);
+            dragStart.current = null;
+          }}
+          onSelectionDragStart={() => {select(null);}}
+          onSelectionDragStop={(_, moved) => finishDrag(moved)}
+          onNodeClick={(event, node) => select(event.ctrlKey || event.metaKey || event.shiftKey ? null : node.id)} onNodeDoubleClick={(_, node) => navigate(node.id)}
+          onEdgeClick={(_, item) => {setSelectedEdge(item.id); setSelected(null); setGroupSelection(new Set());}}
+          onPaneClick={() => {select(null); setGroupSelection(new Set());}}
           onConnect={connection => {
             const id = createId();
             change({...graph, edges: [...graph.edges, {id, from: connection.source, to: connection.target, relation: 'Depende de', bidirectional: false, description: '', conditions: '', rules: '', notes: ''}]});
             setSelected(null); setSelectedEdge(id);
           }}>
-          <Background gap={22} size={1.2}/><Controls showInteractive={false}/><MiniMap pannable zoomable nodeColor={node => String(node.data.color)}/>
+          <Background gap={22} size={1.2}/><Controls showInteractive={false}/>
+          {showMiniMap && <MiniMap position="top-right" pannable zoomable nodeColor={node => String(node.data.color)}/>}
         </ReactFlow>
         {!currentCards.length && <div className="canvas-empty"><span className="empty-icon"><Layers size={27}/></span><h2>Este mapa está vazio</h2><p>Adicione um quadrante e conecte suas ideias.</p><button className="primary" onClick={() => newCard()}><Plus size={16}/> Adicionar quadrante</button></div>}
       </div>
       <aside className={'inspector' + (card || edge ? ' has-selection' : '')}>
         <div className="panel-title"><h2>{edge ? 'Conexão' : 'Propriedades'}</h2>{(card || edge) && <IconButton label="Fechar propriedades" onClick={() => select(null)}><X size={17}/></IconButton>}</div>
         {card ? <div key={card.id} className="properties">
-          <label>Nome<input value={card.title} maxLength={160} onFocus={rememberEdit} onChange={e => patchCard(card.id, {title: e.target.value}, false)}/></label>
+          <label>Nome<input value={card.title} onFocus={rememberEdit} onChange={e => patchCard(card.id, {title: e.target.value}, false)}/></label>
+          {differences && diffNodes.get(card.id) === 'changed' && <details><summary>O que mudou neste quadrante</summary>
+            {differences.nodes.changed.filter(item => item.after.id === card.id).map(({before, after}) => {
+              const changedFields = [...new Set([...Object.keys(before.fields), ...Object.keys(after.fields)])].filter(name => before.fields[name] !== after.fields[name]);
+              return <div key={card.id}>
+                {before.title !== after.title && <p>Nome anterior <del>{before.title}</del></p>}
+                {before.category !== after.category && <p>Categoria anterior <del>{before.category}</del></p>}
+                {changedFields.map(name => <details key={name}><summary>{name}</summary><p><strong>Antes</strong></p><pre>{before.fields[name] || '—'}</pre><p><strong>Agora</strong></p><pre>{after.fields[name] || '—'}</pre></details>)}
+                {!changedFields.length && before.title === after.title && before.category === after.category && <p>Confira as mudanças de posição, tamanho, mapa ou propriedades no arquivo de diferenças.</p>}
+              </div>;
+            })}
+          </details>}
           <label>Categoria<select value={card.category} onChange={e => patchCard(card.id, {category: e.target.value})}>{[...new Set([...categories, ...graph.categories.map(c => c.name), card.category])].map(category => <option key={category}>{category}</option>)}</select></label>
           <button className="quiet" onClick={() => setPanel('categories')}>Categorias personalizadas</button>
           <label>Identificador<input readOnly value={card.id}/></label>
           <label>Origem<select value={card.source} onChange={e => patchCard(card.id, {source: e.target.value as Card['source']})}><option value="user">Usuário</option><option value="repository">Repositório</option><option value="ai">Sugestão de IA</option></select></label>
           <label>Mapa pai<select value={card.parentId ?? ''} onChange={e => { const parentId = e.target.value || null; patchCard(card.id, {parentId}); navigate(parentId); select(card.id); }}>
-            <option value="">Mapa principal</option>{graph.nodes.filter(n => !descendants(graph, card.id).has(n.id)).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
+            <option value="">Mapa principal</option>{graph.nodes.filter(n => !ineligibleParents.has(n.id)).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
           </select></label>
           <button className="quiet" onClick={() => navigate(card.id)}>Abrir mapa interno <ArrowRight size={15}/></button>
           <label>Descrição<textarea value={card.fields.Descrição || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, Descrição: e.target.value}}, false)}/></label>
@@ -430,16 +591,16 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
               <button className="quiet" onClick={() => patchCard(card.id, {hiddenFields: hidden ? card.hiddenFields?.filter(entry => entry !== name) : [...(card.hiddenFields ?? []), name]})}>{hidden ? 'Mostrar' : 'Ocultar'}</button>
             </div>;
             if (hidden) return null;
-            return <details className="field" key={name}><summary>{name}</summary><textarea aria-label={name} maxLength={20000} value={card.fields[name] || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, [name]: e.target.value}}, false)}/>
+            return <details className="field" key={name}><summary>{name}</summary><textarea aria-label={name} value={card.fields[name] || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, [name]: e.target.value}}, false)}/>
             {!fields.includes(name) && <button className="quiet" onClick={() => {const next = {...card.fields}; delete next[name]; patchCard(card.id, {fields: next, fieldOrder: card.fieldOrder?.filter(entry => entry !== name), hiddenFields: card.hiddenFields?.filter(entry => entry !== name)});}}>Remover campo</button>}</details>;
           })}</details>
-          <form className="inline-form" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; const name = String(new FormData(form).get('field')).trim(); if (name && !fields.includes(name) && !Object.hasOwn(card.fields, name)) patchCard(card.id, {fields: {...card.fields, [name]: ''}}); form.reset();}}><input name="field" aria-label="Nome do campo personalizado" placeholder="Novo campo" maxLength={160} required/><button className="quiet" aria-label="Adicionar campo"><Plus size={16}/></button></form>
+          <form className="inline-form" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; const name = String(new FormData(form).get('field')).trim(); if (name && !fields.includes(name) && !Object.hasOwn(card.fields, name)) patchCard(card.id, {fields: {...card.fields, [name]: ''}}); form.reset();}}><input name="field" aria-label="Nome do campo personalizado" placeholder="Novo campo" required/><button className="quiet" aria-label="Adicionar campo"><Plus size={16}/></button></form>
           <Attachments key={card.id} project={project.id} card={card.id} pending={status !== 'Salvo'}/>
           <div className="inline-actions"><button className="quiet" onClick={() => newCard(card)}><Copy size={15}/> Duplicar</button><button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir</button></div>
         </div> : edge ? <div key={edge.id} className="properties">
           <label>Relação<select value={edge.relation} onChange={e => patchEdge(edge.id, {relation: e.target.value})}>{relations.map(rel => <option key={rel}>{rel}</option>)}</select></label>
           <label className="checkbox"><input type="checkbox" checked={edge.bidirectional} onChange={e => patchEdge(edge.id, {bidirectional: e.target.checked})}/> Bidirecional</label>
-          {([['description','Descrição'],['conditions','Condições'],['rules','Regras'],['notes','Observações']] as const).map(([key,label]) => <label key={key}>{label}<textarea maxLength={20000} value={edge[key]} onFocus={rememberEdit} onChange={e => patchEdge(edge.id, {[key]: e.target.value}, false)}/></label>)}
+          {([['description','Descrição'],['conditions','Condições'],['rules','Regras'],['notes','Observações']] as const).map(([key,label]) => <label key={key}>{label}<textarea value={edge[key]} onFocus={rememberEdit} onChange={e => patchEdge(edge.id, {[key]: e.target.value}, false)}/></label>)}
           <button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir conexão</button></div> :
           <div className="inspector-empty"><span className="empty-icon"><Layers size={21}/></span><p>Selecione um quadrante ou uma conexão para editar.</p><button className="quiet" onClick={() => setPanel('categories')}>Gerenciar categorias</button></div>}
       </aside>
@@ -456,6 +617,15 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
       {error && <p className="error" role="alert">{error}</p>}
       {repositories.length ? <form onSubmit={importRepository}><label>Repositório<select name="repository">{repositories.map(repo => <option key={repo}>{repo}</option>)}</select></label><button className="primary" disabled={importing}>{importing ? 'Importando…' : 'Importar para este mapa'}</button></form>
         : <p className="muted">Nenhum repositório autorizado nas configurações do servidor.</p>}
+      {card?.source === 'repository' && card.fields.Links?.includes('/tree/') && <button className="quiet" disabled={comparingRepository} onClick={() => void compareRepository()}>
+        {comparingRepository ? 'Comparando…' : 'Comparar com a estrutura atual do GitHub'}
+      </button>}
+      {repositoryDiff && <section>
+        <h3>Arquivos entre {repositoryDiff.before.slice(0, 7)} e {repositoryDiff.after.slice(0, 7)}</h3>
+        {([['added', 'Adicionados'], ['modified', 'Modificados'], ['removed', 'Removidos']] as const).map(([key, label]) =>
+          <details key={key}><summary>{label} ({repositoryDiff[key].length})</summary><ul>{repositoryDiff[key].slice(0, 100).map(path => <li key={path}>{path}</li>)}</ul></details>)}
+        <button className="quiet" onClick={() => download('mudancas-github.json', JSON.stringify(repositoryDiff, null, 2), 'application/json')}>Baixar lista completa</button>
+      </section>}
       <h3>Sincronizar layout</h3>
       <p className="muted">Envia identificadores, posições, hierarquia e conexões para docs/project-atlas/project.json. Os textos livres e anexos ficam no banco.</p>
       {syncState && <p role="status">{syncLabels[syncState.status]}{syncState.synced_revision ? ` · Revisão ${syncState.synced_revision}` : ''}</p>}
@@ -476,7 +646,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     {panel === 'categories' && <Modal title="Categorias personalizadas" close={() => setPanel(null)}>
       {graph.categories.map(category => <div className="version" key={category.name}><span style={{color: category.color}}>{category.icon} {category.name}</span>{!graph.nodes.some(n => n.category === category.name) && <IconButton label={'Remover ' + category.name} onClick={() => change({...graph, categories: graph.categories.filter(c => c.name !== category.name)})}><Trash2 size={16}/></IconButton>}</div>)}
       <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); const name = String(data.get('name')).trim(); if (!name || [...categories, ...graph.categories.map(c => c.name)].includes(name)) return; change({...graph, categories: [...graph.categories, {name, color: String(data.get('color')), icon: String(data.get('icon'))}]}); form.reset(); }}>
-        <label>Nome<input name="name" required maxLength={160}/></label><label>Ícone<input name="icon" maxLength={12} placeholder="◆"/></label><label>Cor<input type="color" name="color" defaultValue="#6954db"/></label><button className="primary">Adicionar categoria</button>
+        <label>Nome<input name="name" required/></label><label>Ícone<input name="icon" maxLength={12} placeholder="◆"/></label><label>Cor<input type="color" name="color" defaultValue="#6954db"/></label><button className="primary">Adicionar categoria</button>
       </form>
     </Modal>}
   </div>;

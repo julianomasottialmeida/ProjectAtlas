@@ -7,7 +7,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { z } from 'zod';
 import { registerMcp } from './mcp.js';
 import { registerSync } from './sync.js';
-import { allowedRepositories, loadRepository, repositoryMap } from './github.js';
+import { allowedRepositories, loadRepository, repositoryChanges, repositoryMap } from './github.js';
 import { analyze, emptyGraph, nameSchema, saveSchema, uuidSchema } from './model.js';
 
 const { DATABASE_URL, ATLAS_ADMIN_EMAIL, ATLAS_ADMIN_PASSWORD } = process.env;
@@ -85,7 +85,12 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
   next();
 });
-app.use(express.json({ limit: '4mb' }));
+const readGraph = express.json({ limit: '24mb' });
+const readJson = express.json({ limit: '4mb' });
+app.use((req, res, next) => {
+  const isGraphSave = req.method === 'PUT' && /^\/api\/projects\/[^/]+\/?$/i.test(req.path);
+  (isGraphSave ? readGraph : readJson)(req, res, next);
+});
 registerMcp(app, pool, {token: process.env.ATLAS_MCP_TOKEN, projectId: process.env.ATLAS_MCP_PROJECT_ID});
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
@@ -170,8 +175,12 @@ app.post('/api/projects', async (req, res) => {
 });
 app.use('/api/projects/:id', async (req, res, next) => {
   const id = uuidSchema.parse(req.params.id);
+  const path = req.path.toLowerCase().replace(/\/$/, '');
+  const graphRequired = (!path && req.method !== 'PUT') ||
+    ['/analysis', '/github/import', '/github/changes'].includes(path) || path.startsWith('/cards/');
+  const columns = graphRequired ? 'id,name,graph,revision,updated_at' : 'id,name,revision,updated_at';
   const { rows: [project] } = await pool.query(
-    'SELECT id,name,graph,revision,updated_at FROM projects WHERE id=$1 AND owner_id=$2', [id, req.user.id]);
+    'SELECT ' + columns + ' FROM projects WHERE id=$1 AND owner_id=$2', [id, req.user.id]);
   if (!project) return res.status(404).json({ error: 'Projeto inexistente' });
   req.project = project;
   next();
@@ -207,6 +216,23 @@ app.post('/api/projects/:id/github/import', async (req, res) => {
   }
   const graph = {...req.project.graph, nodes: [...req.project.graph.nodes, ...repositoryMap(repository, snapshot, parentId)]};
   await saveGraph(req, res, saveSchema.parse({revision, graph}).graph, revision);
+});
+app.get('/api/projects/:id/github/changes', async (req, res) => {
+  const cardId = uuidSchema.parse(req.query.card);
+  const card = req.project.graph.nodes.find(node => node.id === cardId);
+  const baseline = card?.source === 'repository' &&
+    /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/tree\/([a-f0-9]{40})$/.exec(card.fields.Links || '');
+  if (!baseline) return res.status(404).json({error: 'Selecione o quadrante raiz importado do GitHub'});
+  const [, repository, commit] = baseline;
+  if (!allowedRepositories.includes(repository)) return res.status(403).json({error: 'Repositório não autorizado'});
+  try {
+    const current = await loadRepository(repository);
+    const original = current.sha === commit ? current : await loadRepository(repository, commit);
+    res.json(repositoryChanges(original, current));
+  } catch (e) {
+    console.error('Falha na comparação do GitHub:', e.name);
+    res.status(502).json({error: 'Não foi possível comparar os commits. Confira a credencial de leitura e o acesso às revisões.'});
+  }
 });
 app.get('/api/projects/:id/analysis', (req, res) => res.json(analyze(req.project.graph)));
 app.get('/api/projects/:id/versions', async (req, res) => {
@@ -266,6 +292,7 @@ app.get('/', (req, res) => res.sendFile(frontend + 'index.html'));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (error instanceof z.ZodError) return res.status(400).json({ error: error.issues[0]?.message || 'Dados inválidos' });
+  if (error.status === 413) return res.status(413).json({ error: 'Este mapa excede o tamanho aceito por salvamento. Baixe o rascunho antes de sair.' });
   if (error.status && error.status < 500) return res.status(error.status).json({ error: 'Requisição inválida' });
   console.error(error.code ?? error.name);
   res.status(500).json({ error: 'Falha interna' });

@@ -107,10 +107,16 @@ test('login, autorização, grafo, conflitos, histórico e persistência após r
     assert.equal((await req(path, 'PUT', {revision: 2, graph})).status, 403);
     assert.equal((await req(path, 'PUT', {revision: 2, graph}, undefined, {...privateHeaders, Origin: 'https://other.example.test'})).status, 403);
     assert.equal((await req(path, 'PUT', {revision: 2, graph}, undefined, privateHeaders)).body.revision, 3);
+    const largeGraph = {
+      ...graph,
+      nodes: graph.nodes.map(node => ({...node, fields: {...node.fields, Descrição: 'a'.repeat(2200000)}}))
+    };
+    assert.equal((await req(path, 'PUT', {revision: 3, graph: largeGraph}, undefined, privateHeaders)).body.revision, 4);
     await stop();
     await start(email);
-    const restored = await req(path + '/versions/1/restore', 'POST', {revision: 3}, login.cookie);
-    assert.equal(restored.body.revision, 4);
+    assert.equal((await req(path, 'GET', undefined, login.cookie)).body.graph.nodes[0].fields.Descrição.length, 2200000);
+    const restored = await req(path + '/versions/1/restore', 'POST', {revision: 4}, login.cookie);
+    assert.equal(restored.body.revision, 5);
     assert.deepEqual((await req(path, 'GET', undefined, login.cookie)).body.graph.nodes, []);
     assert.equal((await req('/logout', 'POST', {}, login.cookie)).status, 200);
     assert.equal((await req(path, 'GET', undefined, login.cookie)).status, 401);

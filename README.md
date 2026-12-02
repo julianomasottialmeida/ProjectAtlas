@@ -12,6 +12,10 @@ Espaço visual privado para modelar software. Organize projetos em mapas de quad
 - Anexos protegidos de até 2 MiB e análise de dependências.
 - Importação de metadados da árvore Git, sincronização opcional do layout com repositórios autorizados e MCP de leitura limitado a um projeto.
 
+Os projetos, as revisões e os anexos ficam no PostgreSQL da instalação. O navegador guarda um rascunho local enquanto há salvamentos pendentes. Use **Histórico de versões → Comparar** para destacar mudanças no canvas e baixar o antes e o depois. Em mapas importados, selecione o quadrante raiz e abra **GitHub** para comparar os arquivos do commit original com o branch atual. A exportação ZIP inclui contexto em `docs/project-atlas/` para revisão antes de compartilhar com outro chat ou versionar.
+
+O canvas não tem uma cota fixa de quadrantes ou conexões. Cada salvamento aceita até 24 MiB de JSON. A capacidade prática depende da memória e do tamanho do mapa. Para diagramas extensos, distribua os quadrantes em mapas internos.
+
 ## Desenvolvimento
 
 Use Node.js 24 e PostgreSQL 16. No checkout existente, instale com `npm ci`. Configure `DATABASE_URL` para um banco de desenvolvimento vazio, `ATLAS_ADMIN_EMAIL` e `ATLAS_ADMIN_PASSWORD` para a conta inicial, e `COOKIE_SECURE=false` para HTTP em loopback. A senha inicial deve ter pelo menos 12 caracteres. Cada endereço configurado cria sua conta apenas uma vez.

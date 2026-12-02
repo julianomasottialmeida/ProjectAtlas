@@ -1,25 +1,25 @@
 import { z } from 'zod';
 
 const id = z.string().uuid();
-const label = z.string().trim().min(1).max(160);
+const label = z.string().trim().min(1);
 const coordinate = z.number().finite();
-const fields = z.record(z.string().max(160), z.string().max(20000));
+const fields = z.record(z.string(), z.string());
 const node = z.object({
   id, position: z.object({ x: coordinate, y: coordinate }),
   parentId: id.nullable(), width: z.number().min(80).max(10000).optional(),
   height: z.number().min(60).max(10000).optional(),
   title: label, category: label, fields,
-  fieldOrder: z.array(label).max(200).optional(), hiddenFields: z.array(label).max(200).optional(),
+  fieldOrder: z.array(label).optional(), hiddenFields: z.array(label).optional(),
   source: z.enum(['user', 'repository', 'ai']).default('user')
 });
 const edge = z.object({
   id, from: id, to: id, relation: label, bidirectional: z.boolean(),
-  description: z.string().max(20000), conditions: z.string().max(20000).default(''),
-  rules: z.string().max(20000).default(''), notes: z.string().max(20000).default('')
+  description: z.string(), conditions: z.string().default(''),
+  rules: z.string().default(''), notes: z.string().default('')
 });
 export const graphSchema = z.object({
-  nodes: z.array(node).max(4000),
-  edges: z.array(edge).max(8000),
+  nodes: z.array(node),
+  edges: z.array(edge),
   categories: z.array(z.object({ name: label, color: z.string().regex(/^#[0-9a-f]{6}$/i), icon: z.string().max(12) })).max(100).default([])
 }).superRefine((graph, ctx) => {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
@@ -56,21 +56,31 @@ export function analyze(graph) {
     if (edge.bidirectional) outgoing.get(edge.to).push(edge.from);
   }
   const done = new Set();
-  const active = new Set();
+  const active = new Map();
   const cycles = [];
-  function visit(id) {
-    if (active.has(id)) {
-      const path = [...active];
-      cycles.push([...path.slice(path.indexOf(id)), id]);
-      return;
+  for (const {id} of graph.nodes) {
+    if (done.has(id)) continue;
+    const path = [{id, next: 0}];
+    active.set(id, 0);
+    while (path.length) {
+      const current = path.at(-1);
+      const targets = outgoing.get(current.id);
+      if (current.next === targets.length) {
+        active.delete(current.id);
+        done.add(current.id);
+        path.pop();
+        continue;
+      }
+      const target = targets[current.next++];
+      const previous = active.get(target);
+      if (previous !== undefined) {
+        if (cycles.length < 100) cycles.push([...path.slice(previous).map(entry => entry.id), target]);
+      } else if (!done.has(target)) {
+        active.set(target, path.length);
+        path.push({id: target, next: 0});
+      }
     }
-    if (done.has(id)) return;
-    active.add(id);
-    for (const target of outgoing.get(id)) visit(target);
-    active.delete(id);
-    done.add(id);
   }
-  for (const node of graph.nodes) visit(node.id);
   return {
     disconnected: graph.nodes.filter(node => !connected.has(node.id)).map(node => node.id),
     incomplete: graph.nodes.filter(node => node.category === 'Funcionalidade' && !node.fields['Critérios de aceitação']?.trim()).map(node => node.id),
