@@ -50,3 +50,7 @@ label{display:grid;gap:6px;font-weight:600;font-size:12px}input,textarea,select{
 .comparison ul{max-height:130px;overflow:auto}
 .properties pre{white-space:pre-wrap;overflow-wrap:anywhere}
 button.quiet[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.inspector-actions{display:flex;align-items:center;gap:4px}
+.editor-help{display:block;margin:4px 0;color:var(--muted);font-size:12px;font-weight:400;line-height:1.4}
+.editor-context-menu{position:fixed;z-index:25;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--surface);box-shadow:0 6px 20px #1a173426}
+.editor-context-menu kbd{margin-left:4px;color:var(--muted)}

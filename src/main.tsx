@@ -6,10 +6,12 @@ import '@xyflow/react/dist/style.css';
 import { ApiError, api, categories, createId, descendants, fields, relations, type Card, type Graph, type Link, type Project, type Version } from './model';
 import { download, exportGraph, selectGraph } from './export';
 import { clearDraft, findDraft, writeDraft, type Draft } from './drafts';
+import { categoryHelp, fieldHelp, originHelp, relationHelp } from './editorHelp';
 import './style.css';
 
 type SyncState = {repository: string; interval_minutes: number; status: 'pending' | 'synced' | 'error' | 'conflict'; synced_revision: number | null};
 type RepositoryChanges = {before: string; after: string; added: string[]; modified: string[]; removed: string[]};
+type DeleteTarget = {kind: 'card' | 'edge'; id: string};
 const syncLabels = {pending: 'Aguardando sincronização', synced: 'Sincronizado', error: 'Falha de acesso ao GitHub', conflict: 'Conflito no arquivo remoto'};
 type CardNode = Node<{card: Card; color: string; icon: string; children: number; diff?: 'added' | 'changed'; resize: (id: string, width: number, height: number, x: number, y: number) => void}, 'atlas'>;
 const AtlasCard = memo(function AtlasCard({data, selected}: NodeProps<CardNode>) {
@@ -23,6 +25,7 @@ const AtlasCard = memo(function AtlasCard({data, selected}: NodeProps<CardNode>)
   </div>;
 });
 const nodeTypes = { atlas: AtlasCard };
+const defaultCardTitle = 'Novo quadrante';
 const colors = ['#6954db', '#377bc8', '#1a8770', '#a3529e', '#a56a1e'];
 function diffItems<T extends {id: string}>(before: T[], after: T[]) {
   const old = new Map(before.map(item => [item.id, item]));
@@ -146,6 +149,9 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   const [container, setContainer] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [deleteMenu, setDeleteMenu] = useState<DeleteTarget & {x: number; y: number}>();
+  const deleteMenuRef = useRef<HTMLDivElement>(null);
+  const checkingDelete = useRef(false);
   const [search, setSearch] = useState('');
   const [panel, setPanel] = useState<'export' | 'history' | 'analysis' | 'categories' | 'github' | null>(null);
   const [status, setStatus] = useState('Salvo');
@@ -272,11 +278,11 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     change({...latest.current, edges: latest.current.edges.map(link => link.id === id ? {...link, ...patch} : link)}, record);
   }
   function select(id: string | null) { setSelected(id); setSelectedEdge(null); }
-  function navigate(id: string | null) { setContainer(id); select(null); setGroupSelection(new Set()); setSearch(''); void flow.setViewport({x: 0, y: 0, zoom: 1}); }
+  function navigate(id: string | null) { setContainer(id); select(null); setDeleteMenu(undefined); setGroupSelection(new Set()); setSearch(''); void flow.setViewport({x: 0, y: 0, zoom: 1}); }
   function newCard(copy?: Card) {
     const center = document.querySelector('.board-area')?.getBoundingClientRect();
     const position = center ? flow.screenToFlowPosition({x: center.left + center.width / 2 - 110, y: center.top + center.height / 2 - 48}) : {x: 30, y: 30};
-    const next: Card = {...(copy || {title: 'Novo quadrante', category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: createId(), parentId: container, position};
+    const next: Card = {...(copy || {title: defaultCardTitle, category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: createId(), parentId: container, position};
     if (copy) next.title = copy.title + ' (cópia)';
     if (latest.current.nodes.some(n => n.parentId === container && Math.abs(n.position.x - position.x) < 20 && Math.abs(n.position.y - position.y) < 20)) {
       const offset = (latest.current.nodes.filter(n => n.parentId === container).length % 13) * 22;
@@ -285,15 +291,79 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     change({...latest.current, nodes: [...latest.current.nodes, next]});
     select(next.id);
   }
-  function remove() {
-    if (card && window.confirm('Excluir o quadrante e todos os mapas internos?')) {
-      const removed = descendants(graph, card.id);
-      change({...graph, nodes: graph.nodes.filter(n => !removed.has(n.id)), edges: graph.edges.filter(e => !removed.has(e.from) && !removed.has(e.to))});
-      select(null);
-    } else if (edge) {
-      change({...graph, edges: graph.edges.filter(e => e.id !== edge.id)}); select(null);
+  const selection: DeleteTarget | undefined = card ? {kind: 'card', id: card.id} : edge ? {kind: 'edge', id: edge.id} : undefined;
+  async function remove(target: DeleteTarget) {
+    if (checkingDelete.current) return;
+    setDeleteMenu(undefined);
+    const current = latest.current;
+    if (target.kind === 'edge') {
+      const connection = current.edges.find(item => item.id === target.id);
+      if (!connection) return;
+      if ([connection.description, connection.conditions, connection.rules, connection.notes].some(text => text.trim()) &&
+          !window.confirm('Esta conexão tem texto. Quer excluir a conexão e suas anotações?')) return;
+      change({...current, edges: current.edges.filter(item => item.id !== target.id)});
+    } else {
+      const node = current.nodes.find(item => item.id === target.id);
+      if (!node) return;
+      const removed = descendants(current, node.id);
+      const title = node.title.trim();
+      const titled = title !== '' && title !== defaultCardTitle;
+      const annotatedConnection = current.edges.some(item => (removed.has(item.from) || removed.has(item.to)) &&
+        [item.description, item.conditions, item.rules, item.notes].some(text => text.trim()));
+      let needsConfirmation = titled || Object.values(node.fields).some(text => text.trim()) || removed.size > 1 || annotatedConnection;
+      if (!needsConfirmation && (saving.current || saved.current.nodes.some(item => item.id === node.id))) {
+        checkingDelete.current = true;
+        try {
+          const files = await api<unknown[]>('/projects/' + project.id + '/cards/' + node.id + '/attachments');
+          needsConfirmation = files.length > 0;
+        } catch {
+          needsConfirmation = true;
+        } finally {
+          checkingDelete.current = false;
+        }
+        if (!mounted.current) return;
+        if (latest.current !== current) {
+          setError('O mapa mudou durante a verificação. Selecione o quadrante e tente excluir novamente.');
+          return;
+        }
+      }
+      if (needsConfirmation && !window.confirm('Quer excluir o quadrante e suas conexões e mapas internos? Você pode usar Desfazer para recuperar.')) return;
+      change({...current, nodes: current.nodes.filter(item => !removed.has(item.id)),
+        edges: current.edges.filter(item => !removed.has(item.from) && !removed.has(item.to))});
     }
+    select(null);
+    setGroupSelection(new Set());
   }
+  function openDeleteMenu(event: Pick<MouseEvent, 'preventDefault' | 'clientX' | 'clientY'>, target: DeleteTarget) {
+    event.preventDefault();
+    setSelected(target.kind === 'card' ? target.id : null);
+    setSelectedEdge(target.kind === 'edge' ? target.id : null);
+    setGroupSelection(new Set());
+    setDeleteMenu({...target, x: Math.max(4, Math.min(event.clientX, window.innerWidth - 205)),
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - 50))});
+  }
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && deleteMenu) setDeleteMenu(undefined);
+      if (event.key !== 'Delete' || event.repeat || event.defaultPrevented || !selection || panel ||
+          document.querySelector('[aria-modal=true]') ||
+          (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])'))) return;
+      event.preventDefault();
+      void remove(selection);
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  });
+  useEffect(() => {
+    if (!deleteMenu) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Element && !deleteMenuRef.current?.contains(event.target)) setDeleteMenu(undefined);
+    };
+    window.addEventListener('pointerdown', outside);
+    window.addEventListener('blur', close);
+    function close() { setDeleteMenu(undefined); }
+    return () => { window.removeEventListener('pointerdown', outside); window.removeEventListener('blur', close); };
+  }, [deleteMenu]);
   function back() {
     const previous = undo.current.pop();
     if (!previous) return;
@@ -541,6 +611,8 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
           onSelectionDragStop={(_, moved) => finishDrag(moved)}
           onNodeClick={(event, node) => select(event.ctrlKey || event.metaKey || event.shiftKey ? null : node.id)} onNodeDoubleClick={(_, node) => navigate(node.id)}
           onEdgeClick={(_, item) => {setSelectedEdge(item.id); setSelected(null); setGroupSelection(new Set());}}
+          onNodeContextMenu={(event, node) => openDeleteMenu(event, {kind: 'card', id: node.id})}
+          onEdgeContextMenu={(event, item) => openDeleteMenu(event, {kind: 'edge', id: item.id})}
           onPaneClick={() => {select(null); setGroupSelection(new Set());}}
           onConnect={connection => {
             const id = createId();
@@ -553,7 +625,10 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
         {!currentCards.length && <div className="canvas-empty"><span className="empty-icon"><Layers size={27}/></span><h2>Este mapa está vazio</h2><p>Adicione um quadrante e conecte suas ideias.</p><button className="primary" onClick={() => newCard()}><Plus size={16}/> Adicionar quadrante</button></div>}
       </div>
       <aside className={'inspector' + (card || edge ? ' has-selection' : '')}>
-        <div className="panel-title"><h2>{edge ? 'Conexão' : 'Propriedades'}</h2>{(card || edge) && <IconButton label="Fechar propriedades" onClick={() => select(null)}><X size={17}/></IconButton>}</div>
+        <div className="panel-title"><h2>{edge ? 'Conexão' : 'Propriedades'}</h2>{selection && <div className="inspector-actions">
+          <button className="quiet danger" title="Del" aria-label={card ? 'Excluir quadrante' : 'Excluir conexão'} onClick={() => void remove(selection)}><Trash2 size={15}/> Excluir</button>
+          <IconButton label="Fechar propriedades" onClick={() => select(null)}><X size={17}/></IconButton>
+        </div>}</div>
         {card ? <div key={card.id} className="properties">
           <label>Nome<input value={card.title} onFocus={rememberEdit} onChange={e => patchCard(card.id, {title: e.target.value}, false)}/></label>
           {differences && diffNodes.get(card.id) === 'changed' && <details><summary>O que mudou neste quadrante</summary>
@@ -567,16 +642,23 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
               </div>;
             })}
           </details>}
-          <label>Categoria<select value={card.category} onChange={e => patchCard(card.id, {category: e.target.value})}>{[...new Set([...categories, ...graph.categories.map(c => c.name), card.category])].map(category => <option key={category}>{category}</option>)}</select></label>
+          <label>Categoria<select aria-label="Categoria" aria-describedby="category-help" value={card.category} onChange={e => patchCard(card.id, {category: e.target.value})}>{[...new Set([...categories, ...graph.categories.map(c => c.name), card.category])].map(category => <option key={category}>{category}</option>)}</select>
+            <small id="category-help" className="editor-help">{Object.hasOwn(categoryHelp, card.category) ? categoryHelp[card.category] : 'Categoria personalizada deste projeto.'}</small>
+          </label>
           <button className="quiet" onClick={() => setPanel('categories')}>Categorias personalizadas</button>
           <label>Identificador<input readOnly value={card.id}/></label>
-          <label>Origem<select value={card.source} onChange={e => patchCard(card.id, {source: e.target.value as Card['source']})}><option value="user">Usuário</option><option value="repository">Repositório</option><option value="ai">Sugestão de IA</option></select></label>
-          <label>Mapa pai<select value={card.parentId ?? ''} onChange={e => { const parentId = e.target.value || null; patchCard(card.id, {parentId}); navigate(parentId); select(card.id); }}>
+          <label>Origem<select aria-label="Origem" aria-describedby="origin-help" value={card.source} onChange={e => patchCard(card.id, {source: e.target.value as Card['source']})}><option value="user">Usuário</option><option value="repository">Repositório</option><option value="ai">Sugestão de IA</option></select>
+            <small id="origin-help" className="editor-help">Indica de onde veio a informação. {originHelp[card.source]}</small>
+          </label>
+          <label>Mapa pai<select aria-label="Mapa pai" aria-describedby="parent-help" value={card.parentId ?? ''} onChange={e => { const parentId = e.target.value || null; patchCard(card.id, {parentId}); navigate(parentId); select(card.id); }}>
             <option value="">Mapa principal</option>{graph.nodes.filter(n => !ineligibleParents.has(n.id)).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
-          </select></label>
+          </select><small id="parent-help" className="editor-help">Escolhe onde este quadrante aparece. Use Mapa principal para deixar tudo no mesmo fluxograma. Selecione outro quadrante para colocá-lo dentro dele.</small></label>
           <button className="quiet" onClick={() => navigate(card.id)}>Abrir mapa interno <ArrowRight size={15}/></button>
-          <label>Descrição<textarea value={card.fields.Descrição || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, Descrição: e.target.value}}, false)}/></label>
+          <label>Descrição<textarea aria-label="Descrição" aria-describedby="description-help" value={card.fields.Descrição || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, Descrição: e.target.value}}, false)}/>
+            <small id="description-help" className="editor-help">{fieldHelp.Descrição}</small>
+          </label>
           <details open><summary>Campos do quadrante</summary>
+          <p className="editor-help">Preencha só os campos que ajudam a entender esta etapa.</p>
           <button className="quiet organize" aria-pressed={organizeFields} onClick={() => setOrganizeFields(!organizeFields)}>{organizeFields ? 'Concluir organização' : 'Organizar campos'}</button>
           {orderedFields.map((name, index) => {
             const hidden = card.hiddenFields?.includes(name) ?? false;
@@ -591,20 +673,37 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
               <button className="quiet" onClick={() => patchCard(card.id, {hiddenFields: hidden ? card.hiddenFields?.filter(entry => entry !== name) : [...(card.hiddenFields ?? []), name]})}>{hidden ? 'Mostrar' : 'Ocultar'}</button>
             </div>;
             if (hidden) return null;
-            return <details className="field" key={name}><summary>{name}</summary><textarea aria-label={name} value={card.fields[name] || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, [name]: e.target.value}}, false)}/>
+            return <details className="field" key={name}><summary>{name}</summary>
+            <p id={'field-help-' + index} className="editor-help">{Object.hasOwn(fieldHelp, name) ? fieldHelp[name] : 'Use este campo para registrar uma informação específica deste quadrante.'}</p>
+            <textarea aria-label={name} aria-describedby={'field-help-' + index} value={card.fields[name] || ''} onFocus={rememberEdit} onChange={e => patchCard(card.id, {fields: {...card.fields, [name]: e.target.value}}, false)}/>
             {!fields.includes(name) && <button className="quiet" onClick={() => {const next = {...card.fields}; delete next[name]; patchCard(card.id, {fields: next, fieldOrder: card.fieldOrder?.filter(entry => entry !== name), hiddenFields: card.hiddenFields?.filter(entry => entry !== name)});}}>Remover campo</button>}</details>;
           })}</details>
-          <form className="inline-form" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; const name = String(new FormData(form).get('field')).trim(); if (name && !fields.includes(name) && !Object.hasOwn(card.fields, name)) patchCard(card.id, {fields: {...card.fields, [name]: ''}}); form.reset();}}><input name="field" aria-label="Nome do campo personalizado" placeholder="Novo campo" required/><button className="quiet" aria-label="Adicionar campo"><Plus size={16}/></button></form>
+          <div><form className="inline-form" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; const name = String(new FormData(form).get('field')).trim(); if (name && !fields.includes(name) && !Object.hasOwn(card.fields, name)) patchCard(card.id, {fields: {...card.fields, [name]: ''}}); form.reset();}}><input name="field" aria-label="Nome do campo personalizado" aria-describedby="custom-field-help" placeholder="Novo campo" required/><button className="quiet" aria-label="Adicionar campo"><Plus size={16}/></button></form>
+          <p id="custom-field-help" className="editor-help">Cria um campo só para este quadrante. Escreva um nome, como Responsável, e clique em +.</p></div>
           <Attachments key={card.id} project={project.id} card={card.id} pending={status !== 'Salvo'}/>
-          <div className="inline-actions"><button className="quiet" onClick={() => newCard(card)}><Copy size={15}/> Duplicar</button><button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir</button></div>
+          <button className="quiet" onClick={() => newCard(card)}><Copy size={15}/> Duplicar</button>
         </div> : edge ? <div key={edge.id} className="properties">
-          <label>Relação<select value={edge.relation} onChange={e => patchEdge(edge.id, {relation: e.target.value})}>{relations.map(rel => <option key={rel}>{rel}</option>)}</select></label>
-          <label className="checkbox"><input type="checkbox" checked={edge.bidirectional} onChange={e => patchEdge(edge.id, {bidirectional: e.target.checked})}/> Bidirecional</label>
-          {([['description','Descrição'],['conditions','Condições'],['rules','Regras'],['notes','Observações']] as const).map(([key,label]) => <label key={key}>{label}<textarea value={edge[key]} onFocus={rememberEdit} onChange={e => patchEdge(edge.id, {[key]: e.target.value}, false)}/></label>)}
-          <button className="quiet danger" onClick={remove}><Trash2 size={15}/> Excluir conexão</button></div> :
+          <label>Relação<select aria-label="Relação" aria-describedby="relation-help" value={edge.relation} onChange={e => patchEdge(edge.id, {relation: e.target.value})}>{relations.map(rel => <option key={rel}>{rel}</option>)}</select>
+            <small id="relation-help" className="editor-help">{Object.hasOwn(relationHelp, edge.relation) ? relationHelp[edge.relation] : 'Descreve o vínculo da origem para o destino.'}</small>
+          </label>
+          <label className="checkbox"><input type="checkbox" aria-describedby="direction-help" checked={edge.bidirectional} onChange={e => patchEdge(edge.id, {bidirectional: e.target.checked})}/> Bidirecional</label>
+          <small id="direction-help" className="editor-help">Marque para mostrar uma seta em cada ponta, quando a relação vale nos dois sentidos.</small>
+          {([['description', 'Descrição', 'Resuma o que esta seta representa.'],
+            ['conditions', 'Condições', 'Diga quando seguir esta seta. Ex.: Pagamento aprovado.'],
+            ['rules', 'Regras', 'Anote o que deve ser respeitado ao passar de uma etapa para a outra.'],
+            ['notes', 'Observações', 'Acrescente detalhes úteis para quem ler o fluxo.']] as const).map(([key, label, help]) =>
+            <label key={key}>{label}<textarea aria-label={label} aria-describedby={'connection-help-' + key} value={edge[key]} onFocus={rememberEdit} onChange={e => patchEdge(edge.id, {[key]: e.target.value}, false)}/>
+              <small id={'connection-help-' + key} className="editor-help">{help}</small>
+            </label>)}
+          </div> :
           <div className="inspector-empty"><span className="empty-icon"><Layers size={21}/></span><p>Selecione um quadrante ou uma conexão para editar.</p><button className="quiet" onClick={() => setPanel('categories')}>Gerenciar categorias</button></div>}
       </aside>
     </div>
+    {deleteMenu && <div className="editor-context-menu" ref={deleteMenuRef} style={{left: deleteMenu.x, top: deleteMenu.y}}>
+      <button className="quiet danger" autoFocus onClick={() => void remove(deleteMenu)}>
+        <Trash2 size={15}/> {deleteMenu.kind === 'card' ? 'Excluir quadrante' : 'Excluir conexão'} <kbd>Del</kbd>
+      </button>
+    </div>}
     <footer className="status-bar"><span>{graph.nodes.length} quadrantes · {graph.edges.length} conexões</span><span>Revisão {revision}</span></footer>
     {panel === 'export' && <Modal title="Exportar contexto para IA" close={() => setPanel(null)}>
       <label>Escopo<select value={exportScope} onChange={e => setExportScope(e.target.value)}><option value="project">Projeto completo</option><option value="module" disabled={!card}>Quadrante e mapas internos</option><option value="card" disabled={!card}>Quadrante selecionado</option><option value="dependencies" disabled={!card}>Dependências do quadrante</option></select></label>
