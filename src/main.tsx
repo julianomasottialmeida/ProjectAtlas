@@ -144,6 +144,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   const [importing, setImporting] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
   const [analysis, setAnalysis] = useState<{disconnected: string[]; incomplete: string[]; cycles: string[][]}>();
+  const [measurements, setMeasurements] = useState<Record<string, {width: number; height: number}>>({});
   const [drag, setDrag] = useState<Record<string, {x: number; y: number}>>({});
   const [organizeFields, setOrganizeFields] = useState(false);
   const [exportScope, setExportScope] = useState('project');
@@ -266,7 +267,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
     const category = graph.categories.find(c => c.name === n.category);
     return {
       id: n.id, type: 'atlas', position: drag[n.id] || n.position, width: n.width ?? 220, height: n.height ?? 95,
-      selected: n.id === selected, draggable: true,
+      selected: n.id === selected, draggable: true, measured: measurements[n.id],
       data: {card: n, icon: category?.icon ?? '◆', color: category?.color ?? colors[Math.max(0, categories.indexOf(n.category)) % colors.length], children: graph.nodes.filter(child => child.parentId === n.id).length,
         resize: (id, width, height) => patchCard(id, {width: Math.round(width), height: Math.round(height)})}
     };
@@ -367,6 +368,18 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
           markerEnd: {type: MarkerType.ArrowClosed}, markerStart: e.bidirectional ? {type: MarkerType.ArrowClosed} : undefined}))}
           nodeTypes={nodeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null} minZoom={0.09} maxZoom={3} fitView
           onNodesChange={changes => {
+            setMeasurements(current => {
+              let next = current;
+              for (const item of changes) {
+                if (item.type !== 'dimensions' || !item.dimensions) continue;
+                const {width, height} = item.dimensions;
+                if (next[item.id]?.width === width && next[item.id]?.height === height) continue;
+                if (next === current) next = {...current};
+                next[item.id] = {width, height};
+              }
+              return next;
+            });
+            if (![...changes].some(item => item.type === 'position')) return;
             setDrag(current => {
               const next = {...current};
               for (const item of changes) {
