@@ -48,19 +48,19 @@ function Login({onLogin}: {onLogin: (email: string) => void}) {
   </form></main>;
 }
 function App() {
-  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  const [user, setUser] = useState<{email: string; privateMode?: boolean} | null | undefined>(undefined);
   const [error, setError] = useState('');
   useEffect(() => {
-    api<{email: string}>('/me').then(user => setEmail(user.email)).catch(e => {
-      if (!(e instanceof ApiError && e.status === 401)) setError(e.message);
-      setEmail(null);
+    api<{email: string; privateMode?: boolean}>('/me').then(setUser).catch(e => {
+      if (e instanceof ApiError && e.status === 401) setUser(null);
+      else setError(e.message);
     });
   }, []);
-  if (email === undefined) return <div className="login"><Brand/></div>;
-  if (!email) return <>{error && <p className="error global-error">{error}</p>}<Login onLogin={setEmail}/></>;
-  return <Workspace email={email} onLogout={() => setEmail(null)}/>;
+  if (user === undefined) return <div className="login"><Brand/>{error && <p className="error" role="alert">{error}</p>}</div>;
+  if (!user) return <Login onLogin={email => setUser({email})}/>;
+  return <Workspace email={user.email} onLogout={user.privateMode ? undefined : () => setUser(null)}/>;
 }
-function Workspace({email, onLogout}: {email: string; onLogout: () => void}) {
+function Workspace({email, onLogout}: {email: string; onLogout?: () => void}) {
   const [projects, setProjects] = useState<Pick<Project, 'id' | 'name' | 'revision'>[]>([]);
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState('');
@@ -97,7 +97,7 @@ function Workspace({email, onLogout}: {email: string; onLogout: () => void}) {
   }
   async function logout() {
     if (dirty.current && !window.confirm('Há alterações pendentes. Sair mesmo assim?')) return;
-    try { await api('/logout', 'POST', {}); onLogout(); }
+    try { await api('/logout', 'POST', {}); onLogout?.(); }
     catch (e) { setError((e as Error).message); }
   }
   return <div className={'app' + (dark ? ' dark' : '')}>
@@ -106,7 +106,7 @@ function Workspace({email, onLogout}: {email: string; onLogout: () => void}) {
       <div className="workspace-label">Espaço de trabalho</div>
       <div className="section-title">Projetos <IconButton label="Novo projeto" onClick={() => setCreate(true)}><Plus size={16}/></IconButton></div>
       <nav>{projects.map(item => <button key={item.id} className={project?.id === item.id ? 'project active' : 'project'} onClick={() => void switchProject(item.id)}><Folder size={16}/><span>{item.name}</span><ChevronRight size={14}/></button>)}</nav>
-      <div className="account"><span className="avatar">{email.slice(0, 2).toUpperCase()}</span><span title={email}>{email}</span><IconButton label="Sair" onClick={() => void logout()}><LogOut size={16}/></IconButton></div>
+      <div className="account"><span className="avatar">{email.slice(0, 2).toUpperCase()}</span><span title={email}>{email}</span>{onLogout && <IconButton label="Sair" onClick={() => void logout()}><LogOut size={16}/></IconButton>}</div>
     </aside>
     <div className="main">
       <header className="top"><div className="breadcrumb"><IconButton label="Projetos" onClick={() => setSidebar(!sidebar)}><Menu size={18}/></IconButton><span>Projetos</span><ChevronRight size={15}/><strong>{project?.name || 'Espaço de trabalho'}</strong></div>

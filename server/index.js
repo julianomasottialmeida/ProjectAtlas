@@ -10,6 +10,14 @@ import { allowedRepositories, loadRepository, repositoryMap } from './github.js'
 import { analyze, emptyGraph, nameSchema, saveSchema, uuidSchema } from './model.js';
 
 const { DATABASE_URL, ATLAS_ADMIN_EMAIL, ATLAS_ADMIN_PASSWORD } = process.env;
+const privateMode = process.env.ATLAS_PRIVATE_MODE === 'true';
+const privateOrigin = privateMode ? new URL(process.env.ATLAS_PRIVATE_ORIGIN) : null;
+if (privateMode && (privateOrigin.protocol !== 'https:' ||
+    privateOrigin.origin !== process.env.ATLAS_PRIVATE_ORIGIN ||
+    (process.env.ATLAS_BIND_ADDRESS || '127.0.0.1') !== '127.0.0.1')) {
+  throw new Error('O modo privado exige uma origem HTTPS e ATLAS_BIND_ADDRESS=127.0.0.1');
+}
+const ownerEmail = privateMode ? z.string().email().max(254).parse(process.env.ATLAS_PRIVATE_OWNER_EMAIL).toLowerCase() : null;
 if (!DATABASE_URL && !process.env.PGHOST) throw new Error('Configure DATABASE_URL ou PGHOST');
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
 await pool.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
@@ -26,12 +34,19 @@ function verifyPassword(password, encoded) {
   const [salt, digest] = encoded.split(':');
   return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(digest, 'hex'));
 }
+if (privateMode && ATLAS_ADMIN_EMAIL && ATLAS_ADMIN_EMAIL.toLowerCase() !== ownerEmail) {
+  throw new Error('A conta de bootstrap deve corresponder ao proprietário do modo privado');
+}
 if (ATLAS_ADMIN_EMAIL || ATLAS_ADMIN_PASSWORD) {
   const admin = credential.parse({ email: ATLAS_ADMIN_EMAIL, password: ATLAS_ADMIN_PASSWORD });
   if (admin.password.length < 12) throw new Error('A senha inicial deve ter pelo menos 12 caracteres');
   await pool.query('INSERT INTO users (id, email, password_hash) VALUES ($1,$2,$3) ON CONFLICT (email) DO NOTHING',
     [randomUUID(), admin.email, passwordHash(admin.password)]);
 }
+const privateOwner = privateMode
+  ? (await pool.query('SELECT id, email FROM users WHERE email=$1', [ownerEmail])).rows[0]
+  : null;
+if (privateMode && !privateOwner) throw new Error('O proprietário configurado para o modo privado não existe');
 
 const app = express();
 app.disable('x-powered-by');
@@ -46,6 +61,9 @@ app.use(express.json({ limit: '4mb' }));
 registerMcp(app, pool, {token: process.env.ATLAS_MCP_TOKEN, projectId: process.env.ATLAS_MCP_PROJECT_ID});
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (privateMode && req.get('Origin') !== privateOrigin.origin) {
+    return res.status(403).json({ error: 'Origem não autorizada' });
+  }
   if (!req.is('application/json') || req.get('Sec-Fetch-Site') === 'cross-site') {
     return res.status(415).json({ error: 'Envie JSON da mesma origem' });
   }
@@ -55,9 +73,18 @@ app.get('/api/health', async (req, res) => {
   await pool.query('SELECT 1');
   res.json({ status: 'ok' });
 });
+app.use('/api', (req, res, next) => {
+  if (privateMode && (req.get('Host')?.toLowerCase() !== privateOrigin.host ||
+      (req.get('Origin') && req.get('Origin') !== privateOrigin.origin) ||
+      req.get('Sec-Fetch-Site') === 'cross-site')) {
+    return res.status(403).json({ error: 'Origem não autorizada' });
+  }
+  next();
+});
 app.get('/api/openapi.json', (req, res) => res.sendFile(fileURLToPath(new URL('./openapi.json', import.meta.url))));
 const loginRates = new Map();
 app.post('/api/login', async (req, res) => {
+  if (privateMode) return res.sendStatus(404);
   const { email, password } = credential.parse(req.body);
   const now = Date.now();
   const ip = req.ip;
@@ -79,6 +106,10 @@ app.post('/api/login', async (req, res) => {
   res.cookie('atlas_session', token, { ...cookieOptions, maxAge: lifetime }).json({ email: user.email });
 });
 app.use('/api', async (req, res, next) => {
+  if (privateMode) {
+    req.user = privateOwner;
+    return next();
+  }
   const token = req.headers.cookie?.match(/(?:^|;\s*)atlas_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (!token) return res.status(401).json({ error: 'Entre para continuar' });
   req.sessionHash = hash(token);
@@ -88,8 +119,9 @@ app.use('/api', async (req, res, next) => {
   req.user = user;
   next();
 });
-app.get('/api/me', (req, res) => res.json({ email: req.user.email }));
+app.get('/api/me', (req, res) => res.json({ email: req.user.email, ...(privateMode && {privateMode}) }));
 app.post('/api/logout', async (req, res) => {
+  if (privateMode) return res.sendStatus(404);
   await pool.query('DELETE FROM sessions WHERE token_hash=$1', [req.sessionHash]);
   res.clearCookie('atlas_session', cookieOptions).json({ ok: true });
 });

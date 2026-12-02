@@ -21,3 +21,5 @@ Em terminais separados, execute `npm run server` e `npm run dev`. Abra a origem 
 No Codex Cloud, `bash scripts/cloud-dev.sh` prepara um PostgreSQL de desenvolvimento isolado e inicia a aplicação compilada. As credenciais descartáveis ficam em `/workspace/scratch` e o script indica o caminho.
 
 Consulte [arquitetura](ARCHITECTURE.md), [implantação](DEPLOY.md), [mudanças](CHANGELOG.md) e [próximas etapas](ROADMAP.md).
+
+Em instalações privadas, o modo opcional sem login abre o workspace da conta proprietária configurada. Veja os requisitos de rede no [guia de implantação](DEPLOY.md#workspace-sem-login).

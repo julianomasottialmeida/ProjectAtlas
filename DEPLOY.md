@@ -18,6 +18,18 @@ O MCP **do ProjectAtlas** é opcional e diferente do MCP de administração do U
 
 ## Verificar e atualizar
 
+### Workspace sem login
+
+Ative `ATLAS_PRIVATE_MODE=true` e informe o e-mail exato da conta proprietária em `ATLAS_PRIVATE_OWNER_EMAIL`. O servidor usa o UUID já associado à conta. Confirme o proprietário dos projetos no banco antes de ativar o modo em uma instalação existente. Para um banco novo, configure o mesmo e-mail em `ATLAS_ADMIN_EMAIL` e gere uma senha de bootstrap forte em `ATLAS_ADMIN_PASSWORD`. O navegador abre o workspace sem solicitar essas credenciais.
+
+Mantenha `ATLAS_BIND_ADDRESS=127.0.0.1`. Configure `ATLAS_PRIVATE_ORIGIN` com a origem HTTPS privada completa, incluindo a porta se for diferente de 443 e sem barra final. O proxy precisa encaminhar o cabeçalho `Host` da URL externa. Restrinja o proxy à rede privada ou às identidades autorizadas pela política da tailnet. Com Tailscale, use Serve e mantenha Funnel desativado para esse serviço. Quem consegue acessar essa URL opera como o proprietário configurado. Verifique o bloqueio de fora da rede autorizada antes de usar dados reais.
+
+Em Docker Engine anterior à versão 28, publique a aplicação apenas por um proxy na rede Docker isolada ou em um contêiner Tailscale que compartilhe o namespace de rede da aplicação. Remova o bloco `ports` da stack nesse cenário. Nessas versões, a publicação Docker em loopback pode ser alcançada por outros hosts no mesmo segmento de rede.
+
+Ao atualizar, mantenha o nome da stack e o volume do banco. Se houver dados em outra instalação, identifique o backup e valide sua restauração antes de apontar a stack para o banco recuperado. Com a versão nova, abra a URL em uma janela anônima e confira o projeto, uma revisão e um anexo existentes. Repita a verificação depois de reiniciar somente a stack. Para voltar ao login, defina `ATLAS_PRIVATE_MODE=false`.
+
+### Verificações da stack
+
 1. Aguarde as verificações de saúde do banco e da aplicação. Consulte `/api/health` pela URL privada.
 2. Entre, crie um projeto e salve um quadrante de validação. Reinicie somente a stack do ProjectAtlas. Confirme que o quadrante reabre.
 3. Antes de atualizar, registre a imagem ativa e confirme um backup recente. Altere `ATLAS_IMAGE` para a próxima versão fixa e atualize somente esta stack.

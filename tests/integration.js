@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { get } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import pg from 'pg';
@@ -21,10 +22,16 @@ async function stop() {
   child.kill('SIGTERM');
   await once(child, 'exit');
 }
-async function start(account, projectId) {
+const privateOrigin = 'https://127.0.0.1:' + port;
+const privateHeaders = {Origin: privateOrigin};
+async function start(account, projectId, privateMode = false) {
   processHandle = spawn(process.execPath, ['server/index.js'], {env: {
     ...process.env, PORT: String(port), COOKIE_SECURE: 'false', ATLAS_ADMIN_EMAIL: account, ATLAS_ADMIN_PASSWORD: password,
-    ...(projectId && {ATLAS_MCP_TOKEN: mcpToken, ATLAS_MCP_PROJECT_ID: projectId})
+    ...(projectId && {ATLAS_MCP_TOKEN: mcpToken, ATLAS_MCP_PROJECT_ID: projectId}),
+    ATLAS_PRIVATE_MODE: String(privateMode),
+    ...(privateMode && {
+      ATLAS_PRIVATE_OWNER_EMAIL: account, ATLAS_PRIVATE_ORIGIN: privateOrigin, ATLAS_BIND_ADDRESS: '127.0.0.1'
+    })
   }, stdio: 'inherit'});
   for (let attempt = 0; attempt < 80; attempt++) {
     if (processHandle.exitCode !== null) throw new Error('API encerrou antes do teste');
@@ -33,9 +40,9 @@ async function start(account, projectId) {
   }
   throw new Error('API sem resposta');
 }
-async function req(path, method = 'GET', body, cookie) {
+async function req(path, method = 'GET', body, cookie, headers) {
   const response = await fetch(base + '/api' + path, {
-    method, headers: {...(body && {'Content-Type': 'application/json'}), ...(cookie && {Cookie: cookie})},
+    method, headers: {...(body && {'Content-Type': 'application/json'}), ...(cookie && {Cookie: cookie}), ...headers},
     body: body && JSON.stringify(body)
   });
   return {status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0]};
@@ -66,6 +73,8 @@ test('login, autorização, grafo, conflitos, histórico e persistência após r
     const otherLogin = await req('/login', 'POST', {email: outsider, password});
     assert.equal(otherLogin.status, 200);
     assert.equal((await req(path, 'GET', undefined, otherLogin.cookie)).status, 404);
+    const otherProject = await req('/projects', 'POST', {name: 'Projeto de outro proprietário'}, otherLogin.cookie);
+    assert.equal(otherProject.status, 201);
     const reopened = await req(path, 'GET', undefined, login.cookie);
     assert.deepEqual(reopened.body.graph, graph);
     const attachment = await fetch(base + '/api' + attachmentPath + '/' + uploaded.body.id, {headers: {Cookie: login.cookie}});
@@ -79,8 +88,29 @@ test('login, autorização, grafo, conflitos, histórico e persistência após r
     assert.ok((await (await invoke('initialize', {protocolVersion:'2025-03-26'}, mcpToken)).json()).result.capabilities.tools);
     const context = await (await invoke('tools/call', {name:'get_project'}, mcpToken)).json();
     assert.equal(JSON.parse(context.result.content[0].text).id, created.body.id);
-    const restored = await req(path + '/versions/1/restore', 'POST', {revision: 2}, login.cookie);
-    assert.equal(restored.body.revision, 3);
+    await stop();
+    await start(email, undefined, true);
+    const wrongHostStatus = await new Promise((resolve, reject) => {
+      get(base + '/api/projects', {headers: {Host: 'other.example.test'}}, res => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject);
+    });
+    assert.equal(wrongHostStatus, 403);
+    assert.equal((await req('/me', 'GET', undefined, undefined, privateHeaders)).body.privateMode, true);
+    const privateProjects = await req('/projects', 'GET', undefined, otherLogin.cookie, privateHeaders);
+    assert.deepEqual(privateProjects.body.map(project => project.id), [created.body.id]);
+    assert.deepEqual((await req(path, 'GET', undefined, undefined, privateHeaders)).body.graph, graph);
+    assert.equal((await req(path + '/versions', 'GET', undefined, undefined, privateHeaders)).body.length, 2);
+    const privateAttachment = await fetch(base + '/api' + attachmentPath + '/' + uploaded.body.id, {headers: privateHeaders});
+    assert.equal(await privateAttachment.text(), 'nota');
+    assert.equal((await req(path, 'PUT', {revision: 2, graph})).status, 403);
+    assert.equal((await req(path, 'PUT', {revision: 2, graph}, undefined, {...privateHeaders, Origin: 'https://other.example.test'})).status, 403);
+    assert.equal((await req(path, 'PUT', {revision: 2, graph}, undefined, privateHeaders)).body.revision, 3);
+    await stop();
+    await start(email);
+    const restored = await req(path + '/versions/1/restore', 'POST', {revision: 3}, login.cookie);
+    assert.equal(restored.body.revision, 4);
     assert.deepEqual((await req(path, 'GET', undefined, login.cookie)).body.graph.nodes, []);
     assert.equal((await req('/logout', 'POST', {}, login.cookie)).status, 200);
     assert.equal((await req(path, 'GET', undefined, login.cookie)).status, 401);
