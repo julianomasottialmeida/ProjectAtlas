@@ -3,6 +3,7 @@ import pg from 'pg';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { BlockList, isIPv4 } from 'node:net';
 import { z } from 'zod';
 import { registerMcp } from './mcp.js';
 import { registerSync } from './sync.js';
@@ -18,6 +19,20 @@ if (privateMode && (privateOrigin.protocol !== 'https:' ||
   throw new Error('O modo privado exige uma origem HTTPS e ATLAS_BIND_ADDRESS=127.0.0.1');
 }
 const ownerEmail = privateMode ? z.string().email().max(254).parse(process.env.ATLAS_PRIVATE_OWNER_EMAIL).toLowerCase() : null;
+const lanOrigin = process.env.ATLAS_LAN_ORIGIN ? new URL(process.env.ATLAS_LAN_ORIGIN) : null;
+const lanClients = new BlockList();
+if (lanOrigin) {
+  const [subnet, prefix, extra] = (process.env.ATLAS_LAN_SUBNET || '').split('/');
+  const privateSubnet = /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+  const minPrefix = subnet.startsWith('10.') ? 8 : subnet.startsWith('172.') ? 12 : 16;
+  if (!privateMode || lanOrigin.protocol !== 'http:' || lanOrigin.origin !== process.env.ATLAS_LAN_ORIGIN ||
+      !isIPv4(lanOrigin.hostname) || !isIPv4(subnet) || !privateSubnet.test(subnet) ||
+      extra !== undefined || !/^\d{1,2}$/.test(prefix || '') || Number(prefix) < minPrefix || Number(prefix) > 32) {
+    throw new Error('Configure uma origem HTTP local e uma sub-rede IPv4 privada para o modo LAN');
+  }
+  lanClients.addSubnet(subnet, Number(prefix));
+  if (!lanClients.check(lanOrigin.hostname)) throw new Error('A origem LAN deve pertencer à sub-rede configurada');
+}
 if (!DATABASE_URL && !process.env.PGHOST) throw new Error('Configure DATABASE_URL ou PGHOST');
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
 await pool.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
@@ -50,6 +65,19 @@ if (privateMode && !privateOwner) throw new Error('O proprietário configurado p
 
 const app = express();
 app.disable('x-powered-by');
+if (lanOrigin) {
+  app.use((req, res, next) => {
+    const host = req.get('Host')?.toLowerCase();
+    const peer = req.socket.remoteAddress;
+    const localCheck = peer === '127.0.0.1' && req.method === 'GET' && req.path === '/api/health';
+    if (localCheck || (host === privateOrigin.host && peer === '127.0.0.1')) return next();
+    if (host === lanOrigin.host && isIPv4(peer) && lanClients.check(peer)) {
+      res.locals.expectedOrigin = lanOrigin;
+      return next();
+    }
+    res.status(403).json({ error: 'Rede ou origem não autorizada' });
+  });
+}
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'DENY');
@@ -61,7 +89,7 @@ app.use(express.json({ limit: '4mb' }));
 registerMcp(app, pool, {token: process.env.ATLAS_MCP_TOKEN, projectId: process.env.ATLAS_MCP_PROJECT_ID});
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-  if (privateMode && req.get('Origin') !== privateOrigin.origin) {
+  if (privateMode && req.get('Origin') !== (res.locals.expectedOrigin || privateOrigin).origin) {
     return res.status(403).json({ error: 'Origem não autorizada' });
   }
   if (!req.is('application/json') || req.get('Sec-Fetch-Site') === 'cross-site') {
@@ -74,8 +102,9 @@ app.get('/api/health', async (req, res) => {
   res.json({ status: 'ok' });
 });
 app.use('/api', (req, res, next) => {
-  if (privateMode && (req.get('Host')?.toLowerCase() !== privateOrigin.host ||
-      (req.get('Origin') && req.get('Origin') !== privateOrigin.origin) ||
+  const origin = res.locals.expectedOrigin || privateOrigin;
+  if (privateMode && (req.get('Host')?.toLowerCase() !== origin.host ||
+      (req.get('Origin') && req.get('Origin') !== origin.origin) ||
       req.get('Sec-Fetch-Site') === 'cross-site')) {
     return res.status(403).json({ error: 'Origem não autorizada' });
   }

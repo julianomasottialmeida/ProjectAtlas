@@ -28,6 +28,10 @@ Em Docker Engine anterior à versão 28, publique a aplicação apenas por um pr
 
 Ao atualizar, mantenha o nome da stack e o volume do banco. Se houver dados em outra instalação, identifique o backup e valide sua restauração antes de apontar a stack para o banco recuperado. Com a versão nova, abra a URL em uma janela anônima e confira o projeto, uma revisão e um anexo existentes. Repita a verificação depois de reiniciar somente a stack. Para voltar ao login, defina `ATLAS_PRIVATE_MODE=false`.
 
+### Acesso pela rede local
+
+Para habilitar também o acesso pelo IP local com um contêiner Tailscale no mesmo namespace da aplicação, configure `ATLAS_LAN_ORIGIN` (por exemplo, `http://192.168.1.10:3020`) e `ATLAS_LAN_SUBNET` (por exemplo, `192.168.1.0/24`). Publique a porta 3000 no serviço Tailscale vinculando apenas o IP local do Umbrel. A aplicação valida o IP de origem da conexão TCP e ignora cabeçalhos de encaminhamento para essa decisão. Mantenha a porta fora de encaminhamentos no roteador. A entrada LAN usa HTTP e dá aos clientes da sub-rede acesso ao workspace do proprietário.
+
 ### Verificações da stack
 
 1. Aguarde as verificações de saúde do banco e da aplicação. Consulte `/api/health` pela URL privada.

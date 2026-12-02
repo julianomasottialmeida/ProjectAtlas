@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Background, Controls, Handle, MarkerType, MiniMap, NodeResizer, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Node, type NodeProps } from '@xyflow/react';
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clipboard, Cloud, Copy, Folder, GitFork, History, Layers, LogOut, Menu, Moon, Plus, Redo2, Search, Sun, Trash2, Undo2, X } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
-import { ApiError, api, categories, descendants, fields, relations, type Card, type Graph, type Link, type Project, type Version } from './model';
+import { ApiError, api, categories, createId, descendants, fields, relations, type Card, type Graph, type Link, type Project, type Version } from './model';
 import { download, exportGraph, selectGraph } from './export';
 import './style.css';
 
@@ -228,7 +228,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
   function newCard(copy?: Card) {
     const center = document.querySelector('.board-area')?.getBoundingClientRect();
     const position = center ? flow.screenToFlowPosition({x: center.left + center.width / 2 - 110, y: center.top + center.height / 2 - 48}) : {x: 30, y: 30};
-    const next: Card = {...(copy || {title: 'Novo quadrante', category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: crypto.randomUUID(), parentId: container, position};
+    const next: Card = {...(copy || {title: 'Novo quadrante', category: 'Funcionalidade', fields: {}, source: 'user' as const}), id: createId(), parentId: container, position};
     if (copy) next.title = (copy.title + ' (cópia)').slice(0, 160);
     if (latest.current.nodes.some(n => n.parentId === container && Math.abs(n.position.x - position.x) < 20 && Math.abs(n.position.y - position.y) < 20)) {
       const offset = (latest.current.nodes.filter(n => n.parentId === container).length % 13) * 22;
@@ -394,7 +394,7 @@ function Board({project, dark, onDirty}: {project: Project; dark: boolean; onDir
           onNodeClick={(_, node) => select(node.id)} onNodeDoubleClick={(_, node) => navigate(node.id)}
           onEdgeClick={(_, item) => {setSelectedEdge(item.id); setSelected(null);}} onPaneClick={() => select(null)}
           onConnect={connection => {
-            const id = crypto.randomUUID();
+            const id = createId();
             change({...graph, edges: [...graph.edges, {id, from: connection.source, to: connection.target, relation: 'Depende de', bidirectional: false, description: '', conditions: '', rules: '', notes: ''}]});
             setSelected(null); setSelectedEdge(id);
           }}>
